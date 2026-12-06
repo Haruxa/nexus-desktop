@@ -43,6 +43,7 @@
     languageLabel,
     type Locale,
   } from './lib/i18n';
+  import { SHEET_TRANSLATIONS } from './lib/i18nSheets';
   import {
     formatCoreStateSub,
     formatCoreStateTitle,
@@ -94,6 +95,7 @@
   let reducedMotion = $state(false);
   let lang = $state<Locale>(detectInitialLocale());
   const t = $derived(TRANSLATIONS[lang]);
+  const s = $derived(SHEET_TRANSLATIONS[lang]);
   const tourSteps = $derived(getTourSteps(lang));
 
   function setLanguage(next: Locale) {
@@ -316,13 +318,13 @@
   function dnsDesc(mode: DnsMode): string {
     switch (mode) {
       case 'system':
-        return 'Use the default Windows DNS resolver';
+        return s.dnsSystemDesc;
       case 'plain':
-        return 'Standard unencrypted DNS queries';
+        return s.dnsPlainDesc;
       case 'doh':
-        return 'Encrypted DNS over HTTPS (DoH)';
+        return s.dnsDohDesc;
       case 'dot':
-        return 'Encrypted DNS over TLS (port 853)';
+        return s.dnsDotDesc;
     }
   }
 
@@ -1183,10 +1185,11 @@
   });
 
   function formatBytes(n: number): string {
-    if (n < 1024) return `${n} Б`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
-    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
-    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+    const [b, kb, mb, gb] = s.byteUnits;
+    if (n < 1024) return `${n} ${b}`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} ${kb}`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} ${mb}`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} ${gb}`;
   }
 
   async function loadTgWsStatus() {
@@ -2198,35 +2201,29 @@
       </div>
 
       {#if activeSheet === 'modeChoice'}
-        <p class="sheet-note">
-          Выберите, как приложение должно управлять обходом блокировок. Для большинства пользователей
-          достаточно <strong>Классического режима</strong>.
-        </p>
+        <p class="sheet-note">{s.modeChoiceNote}</p>
         <div class="group">
           <button type="button" class="item" onclick={() => void selectMode('classic')}>
             <div class="spacer">
-              <strong>Классический режим</strong>
-              <small>Работает один выбранный профиль Flowseal 2.0.0 — стабильно и предсказуемо</small>
+              <strong>{t.modeClassicTitle}</strong>
+              <small>{s.modeClassicLongDesc}</small>
             </div>
             <span class="tag" class:good={currentMode === 'classic'}>
-              {currentMode === 'classic' ? 'Выбран' : 'Выбрать'}
+              {currentMode === 'classic' ? s.selected : s.select}
             </span>
           </button>
           <button type="button" class="item" onclick={() => void selectMode('smart')}>
             <div class="spacer">
-              <strong>Умный режим</strong>
-              <small>Сам пробует запасной профиль, если сайты перестали открываться</small>
+              <strong>{t.modeSmartTitle}</strong>
+              <small>{t.modeSmartDesc}</small>
             </div>
             <span class="tag" class:good={currentMode === 'smart'}>
-              {currentMode === 'smart' ? 'Выбран' : 'Выбрать'}
+              {currentMode === 'smart' ? s.selected : s.select}
             </span>
           </button>
         </div>
       {:else if activeSheet === 'dns'}
-        <p class="sheet-note">
-          DNS переводит имена сайтов (например, youtube.com) в IP-адреса. Выбранный вариант
-          используется внутри приложения и <strong>не ломает</strong> системные настройки Windows.
-        </p>
+        <p class="sheet-note">{s.dnsNote}</p>
         <div class="group">
           {#each (['system', 'plain', 'doh', 'dot'] as DnsMode[]) as m (m)}
             <button type="button" class="item" onclick={() => void selectDns(m)}>
@@ -2235,16 +2232,13 @@
                 <small>{dnsDesc(m)}</small>
               </div>
               <span class="tag" class:good={currentDns === m}>
-                {currentDns === m ? 'Активен' : 'Выбрать'}
+                {currentDns === m ? s.active : s.select}
               </span>
             </button>
           {/each}
         </div>
       {:else if activeSheet === 'profiles'}
-        <p class="sheet-note">
-          Здесь собраны ваши собственные стратегии и официальные профили <strong>Flowseal 2.0.0</strong>.
-          Если какой-то сайт не открывается — выберите другой профиль или создайте свой в генераторе.
-        </p>
+        <p class="sheet-note">{s.profilesNote}</p>
         <div class="tour-actions">
           <button
             type="button"
@@ -2254,7 +2248,7 @@
               void previewGeneratedStrategy();
             }}
           >
-            + Создать свою стратегию
+            {s.profilesCreateCustom}
           </button>
           <button
             type="button"
@@ -2262,12 +2256,12 @@
             disabled={importingProfiles}
             onclick={() => void syncFlowsealFromGithub(false)}
           >
-            {importingProfiles ? 'Загрузка…' : 'Обновить Flowseal'}
+            {importingProfiles ? s.profilesUpdating : s.profilesUpdateFlowseal}
           </button>
         </div>
 
         {#if customStrategies.length > 0}
-          <div class="section-head"><b>Мои стратегии ({customStrategies.length})</b></div>
+          <div class="section-head"><b>{s.profilesMySection} ({customStrategies.length})</b></div>
           <div class="group">
             {#each customStrategies as cs (cs.profile.name)}
               <div class="item">
@@ -2278,7 +2272,7 @@
                   onclick={() => void selectCustomStrategy(cs.profile.name)}
                 >
                   <strong>{cs.profile.name}</strong>
-                  <small>{cs.summary_badge} · {cs.profile.args.length} арг.</small>
+                  <small>{cs.summary_badge} · {cs.profile.args.length} {s.argsSuffix}</small>
                 </button>
                 <button
                   type="button"
@@ -2286,12 +2280,12 @@
                   class:good={activeProfileName === cs.profile.name}
                   onclick={() => void selectCustomStrategy(cs.profile.name)}
                 >
-                  {activeProfileName === cs.profile.name ? 'Выбран' : 'Выбрать'}
+                  {activeProfileName === cs.profile.name ? s.selected : s.select}
                 </button>
                 <button
                   type="button"
                   class="tag"
-                  aria-label="Удалить стратегию"
+                  aria-label={s.profilesDeleteAria}
                   onclick={() => void removeCustomStrategy(cs.profile.name)}
                 >
                   ✕
@@ -2307,10 +2301,10 @@
               <div class="item">
                 <div class="spacer">
                   <strong>{bc.relative_path}</strong>
-                  <small>{bc.actual_sha256 ? `${bc.actual_sha256.slice(0, 14)}…` : 'отсутствует'}</small>
+                  <small>{bc.actual_sha256 ? `${bc.actual_sha256.slice(0, 14)}…` : s.missing}</small>
                 </div>
                 <span class="tag" class:good={bc.matched}>
-                  {bc.matched ? 'SHA256 OK' : 'Не совпал'}
+                  {bc.matched ? s.profilesShaOk : s.profilesShaMismatch}
                 </span>
               </div>
             {/each}
@@ -2318,7 +2312,7 @@
         {/if}
 
         {#if importedProfiles.length > 0}
-          <div class="section-head"><b>Стратегии ({importedProfiles.length})</b></div>
+          <div class="section-head"><b>{s.profilesListSection} ({importedProfiles.length})</b></div>
           <div class="group">
             {#each importedProfiles as p (p.name)}
               <button
@@ -2328,17 +2322,17 @@
               >
                 <div class="spacer">
                   <strong>{p.name}</strong>
-                  <small>{p.args.length} арг. · {p.source_sha256.slice(0, 10)}…</small>
+                  <small>{p.args.length} {s.argsSuffix} · {p.source_sha256.slice(0, 10)}…</small>
                 </div>
                 <span class="tag" class:good={activeProfileName === p.name}>
-                  {activeProfileName === p.name ? 'Выбран' : 'Выбрать'}
+                  {activeProfileName === p.name ? s.selected : s.select}
                 </span>
               </button>
             {/each}
           </div>
         {:else}
           <label class="field" style="margin-top:12px">
-            Или указать локальную папку вручную
+            {s.profilesManualDirLabel}
             <input bind:value={flowsealDir} placeholder="C:\Users\...\NexusCore\flowseal-2.0.0" />
           </label>
           <button
@@ -2347,15 +2341,12 @@
             disabled={importingProfiles}
             onclick={() => void importFlowsealProfiles()}
           >
-            Импортировать из папки
+            {s.profilesImportFromDir}
           </button>
         {/if}
       {:else if activeSheet === 'ruleEditor'}
-        <p class="sheet-note">
-          Декларативное правило в стиле Clash/Mihomo, которое работает прямо поверх <strong>Zapret2</strong>
-          (отдельный прокси-движок не нужен).
-        </p>
-        <div class="log-filters" role="group" aria-label="Тип правила">
+        <p class="sheet-note">{s.ruleEditorNote}</p>
+        <div class="log-filters" role="group" aria-label="Rule match type">
           <button
             type="button"
             class="log-chip"
@@ -2383,43 +2374,43 @@
         </div>
         {#if ruleMatchType === 'domain'}
           <label class="field">
-            Домен (сработает и для поддоменов, например youtube.com)
+            {s.ruleDomainLabel}
             <input bind:value={ruleDomain} placeholder="youtube.com" />
           </label>
         {:else if ruleMatchType === 'ip_cidr'}
           <label class="field">
-            IP-подсеть (CIDR, например 198.51.100.0/24)
+            {s.ruleIpLabel}
             <input bind:value={ruleIpCidr} placeholder="198.51.100.0/24" />
           </label>
         {/if}
         <label class="field">
-          Порт {ruleMatchType === 'port' ? '(обязательно, 1–65535)' : '(необязательно, например 443)'}
+          {ruleMatchType === 'port' ? s.rulePortRequired : s.rulePortOptional}
           <input bind:value={rulePort} placeholder="443" />
         </label>
         <label class="field">
-          Действие для этого правила
+          {s.ruleActionLabel}
           <select bind:value={ruleAction}>
-            <option value="zapret2">Через обход блокировок (Zapret2)</option>
-            <option value="direct">Напрямую без обхода (Direct)</option>
-            <option value="block">Заблокировать (Block)</option>
+            <option value="zapret2">{t.actionZapret2Desc}</option>
+            <option value="direct">{t.actionDirectDesc}</option>
+            <option value="block">{t.actionBlockDesc}</option>
           </select>
         </label>
         <div class="tour-actions">
           <button type="button" class="pill primary" onclick={() => void saveRule()}>
-            Сохранить правило
+            {s.ruleSaveBtn}
           </button>
           {#if editingRuleIndex !== null}
             <button type="button" class="pill" onclick={() => void deleteRule()}>
-              Удалить
+              {s.delete}
             </button>
           {/if}
         </div>
       {:else if activeSheet === 'serviceDetail'}
         <p class="sheet-note">
-          Текущий статус: <strong>{formatServiceState(selectedService?.state ?? 'unknown')}</strong>
+          {s.serviceStatusLabel} <strong>{formatServiceState(selectedService?.state ?? 'unknown', lang)}</strong>
         </p>
         <p class="sheet-note">
-          {selectedService?.evidence ?? 'Проверка ещё не запускалась. Нажмите кнопку ниже, чтобы измерить реальное время отклика по TCP 443.'}
+          {selectedService?.evidence ?? s.serviceNotCheckedHint}
         </p>
         <button
           type="button"
@@ -2427,7 +2418,7 @@
           disabled={probingHealth}
           onclick={() => void runHealthProbe()}
         >
-          {probingHealth ? 'Проверяем доступность…' : 'Проверить доступность сейчас'}
+          {probingHealth ? s.serviceCheckingBtn : s.serviceCheckNowBtn}
         </button>
         {#if selectedService?.service_id === 'Telegram'}
           <button
@@ -2439,8 +2430,8 @@
             }}
           >
             {tgwsStatus?.running
-              ? `TG WS Proxy работает (:${tgwsStatus.port}) — настройки`
-              : 'Включить встроенный TG WS Proxy'}
+              ? s.serviceTgWsRunningBtn.replace('{port}', String(tgwsStatus.port))
+              : s.serviceTgWsEnableBtn}
           </button>
         {/if}
         <button
@@ -2451,21 +2442,20 @@
             void executeDoctor();
           }}
         >
-          Открыть полную диагностику
+          {s.serviceOpenDoctorBtn}
         </button>
       {:else if activeSheet === 'log'}
         <p class="sheet-note">
-          Живые логи ядра и процесса <code>winws2.exe</code> (обновляются автоматически). Также
-          сохраняются в файл{logFilePath ? `: ${logFilePath}` : ' nexus.log'}.
+          {s.logNote.replace('{path}', logFilePath ?? 'nexus.log')}
         </p>
-        <div class="log-filters" role="group" aria-label="Фильтр логов">
+        <div class="log-filters" role="group" aria-label="Log filter">
           <button
             type="button"
             class="log-chip"
             class:active={logFilter === 'all'}
             onclick={() => (logFilter = 'all')}
           >
-            Все
+            {s.logFilterAll}
           </button>
           <button
             type="button"
@@ -2473,7 +2463,7 @@
             class:active={logFilter === 'core'}
             onclick={() => (logFilter = 'core')}
           >
-            Ядро
+            {s.logFilterCore}
           </button>
           <button
             type="button"
@@ -2497,19 +2487,19 @@
             class:active={logFilter === 'err'}
             onclick={() => (logFilter = 'err')}
           >
-            Ошибки
+            {s.logFilterErr}
           </button>
         </div>
         <div class="tour-actions" style="margin-bottom:10px">
           <button type="button" class="pill primary" onclick={() => void copyLogsToClipboard()}>
-            Копировать логи
+            {s.logCopyBtn}
           </button>
           <button type="button" class="pill" onclick={() => void clearAllLogs()}>
-            Очистить
+            {s.clear}
           </button>
         </div>
         {#if combinedLogs.length === 0}
-          <p class="sheet-note">По выбранному фильтру записей пока нет.</p>
+          <p class="sheet-note">{s.logEmpty}</p>
         {:else}
           <div class="log-console">
             {#each combinedLogs as entry (entry.key)}
@@ -2525,16 +2515,9 @@
           </div>
         {/if}
       {:else if activeSheet === 'engines'}
-        <p class="sheet-note">
-          Движок отвечает за саму работу обхода. Приложение запускает только проверенные файлы
-          официального релиза <strong>Zapret2 v1.0.7</strong> и автоматически запрашивает права
-          администратора при старте.
-        </p>
+        <p class="sheet-note">{s.enginesNote}</p>
         {#if backends.length === 0}
-          <p class="sheet-note">
-            Файлы движка ещё не скачаны. Нажмите кнопку ниже — приложение само загрузит Flowseal
-            2.0.0 с GitHub и проверит подлинность файлов.
-          </p>
+          <p class="sheet-note">{s.enginesEmptyNote}</p>
           <button
             type="button"
             class="pill primary"
@@ -2543,7 +2526,7 @@
               void syncFlowsealFromGithub(false);
             }}
           >
-            Скачать и проверить Flowseal 2.0.0
+            {s.enginesDownloadBtn}
           </button>
         {:else}
           <div class="group">
@@ -2551,16 +2534,16 @@
               <div class="item">
                 <div class="spacer">
                   <strong>{b.id === 'zapret2' ? 'Zapret2 (winws2.exe)' : b.id}</strong>
-                  <small>{b.version ?? 'версия не определена'} · файлы проверены по SHA256</small>
+                  <small>{b.version ?? s.enginesVersionUnknown} · {s.enginesShaChecked}</small>
                 </div>
                 <span class="tag" class:good={b.available}>
-                  {b.trust === 'VERIFIED' ? 'Проверен' : b.trust}
+                  {b.trust === 'VERIFIED' ? s.verified : b.trust}
                 </span>
               </div>
             {/each}
           </div>
         {/if}
-        <div class="section-head"><b>Встроенный прокси для Telegram</b></div>
+        <div class="section-head"><b>{s.enginesTgWsSection}</b></div>
         <div class="group">
           <button
             type="button"
@@ -2574,12 +2557,12 @@
               <strong>TG WS Proxy (MTProto → WSS)</strong>
               <small>
                 {tgwsStatus?.running
-                  ? `Слушает ${tgwsStatus.listen_addr} · без прав администратора`
-                  : 'Встроенный Rust-мост через wss://kws*.web.telegram.org/apiws'}
+                  ? s.enginesTgWsListening.replace('{addr}', tgwsStatus.listen_addr)
+                  : s.enginesTgWsIdle}
               </small>
             </div>
             <span class="tag" class:good={tgwsStatus?.running}>
-              {tgwsStatus?.running ? `:${tgwsStatus.port}` : 'Выкл'}
+              {tgwsStatus?.running ? `:${tgwsStatus.port}` : t.offTag}
             </span>
           </button>
         </div>
@@ -2923,21 +2906,18 @@
           {/each}
         </div>
       {:else if activeSheet === 'doctor'}
-        <p class="sheet-note">
-          Быстрая безопасная проверка (ничего не меняет в Windows): проверяет права администратора,
-          наличие проверенного движка и отсутствие конфликтов.
-        </p>
+        <p class="sheet-note">{s.doctorNote}</p>
         {#if doctorLoading}
-          <p class="sheet-note">Проверяем систему…</p>
+          <p class="sheet-note">{s.doctorChecking}</p>
         {:else if doctorReport}
           <p class="sheet-note">
-            Права запуска:
+            {s.doctorPrivLabel}
             <strong>
               {doctorReport.privilege_status === 'elevated'
-                ? 'Администратор (ОК)'
+                ? s.doctorPrivElevated
                 : doctorReport.privilege_status === 'standard_user'
-                  ? 'Обычный пользователь (нужен запуск от имени Администратора)'
-                  : 'Не определено'}
+                  ? s.doctorPrivStandard
+                  : s.doctorPrivUnknown}
             </strong>
           </p>
           <div class="group">
@@ -2952,25 +2932,22 @@
             {/each}
           </div>
         {:else}
-          <p class="sheet-note">Нажмите для запуска диагностики.</p>
+          <p class="sheet-note">{s.doctorEmpty}</p>
         {/if}
       {:else if activeSheet === 'history'}
-        <p class="sheet-note">
-          Каждое изменение правил или режима автоматически сохраняется здесь. Если новые настройки
-          перестали работать — просто нажмите <strong>«Вернуть»</strong> напротив прошлой версии.
-        </p>
+        <p class="sheet-note">{s.historyNote}</p>
         <button type="button" class="pill primary" onclick={() => void createManualSnapshot()}>
-          Сохранить текущие настройки
+          {s.historySaveNowBtn}
         </button>
         {#if snapshots.length === 0}
-          <p class="sheet-note" style="margin-top:10px">Сохранённых копий пока нет.</p>
+          <p class="sheet-note" style="margin-top:10px">{s.historyEmpty}</p>
         {:else}
           <div class="group" style="margin-top:10px">
             {#each snapshots as snap (snap.id)}
               <div class="item">
                 <div class="spacer">
-                  <strong>Версия #{snap.revision} · {snap.note}</strong>
-                  <small>{snap.integrity === 'valid' ? 'Целостность ОК' : 'Повреждён'}</small>
+                  <strong>{s.historyVersionPrefix} #{snap.revision} · {snap.note}</strong>
+                  <small>{snap.integrity === 'valid' ? s.historyIntegrityOk : s.historyIntegrityBad}</small>
                 </div>
                 <button
                   type="button"
@@ -2978,47 +2955,41 @@
                   disabled={snap.integrity !== 'valid'}
                   onclick={() => void restoreSnapshotById(snap.id)}
                 >
-                  Вернуть
+                  {s.historyRestoreBtn}
                 </button>
               </div>
             {/each}
           </div>
         {/if}
       {:else if activeSheet === 'explain'}
-        <p class="sheet-note">
-          Введите любой адрес сайта и порт, чтобы точно узнать, какое из ваших правил сработает для
-          него (обход, напрямую или блокировка).
-        </p>
+        <p class="sheet-note">{s.explainNote}</p>
         <label class="field">
-          Адрес сайта
+          {s.explainSiteLabel}
           <input bind:value={explainDomain} placeholder="youtube.com" />
         </label>
         <label class="field">
-          Порт (обычно 443 для HTTPS)
+          {s.explainPortLabel}
           <input type="number" bind:value={explainPort} min="1" max="65535" />
         </label>
         <button type="button" class="pill primary" onclick={() => void runRuleExplain()}>
-          Проверить маршрут
+          {s.explainCheckBtn}
         </button>
         {#if explainResult}
           <div class="group" style="margin-top:10px">
             <div class="item">
               <div class="spacer">
-                <strong>Результат: {actionLabel(explainResult.action as RuleAction)}</strong>
+                <strong>{s.explainResultPrefix} {actionLabel(explainResult.action as RuleAction)}</strong>
                 <small>
                   {explainResult.fallback_used
-                    ? 'Своих правил для этого сайта нет — сработало действие по умолчанию'
-                    : `Сработало ваше правило: ${explainResult.matched_rule_id}`}
+                    ? s.explainFallbackUsed
+                    : s.explainMatchedRule.replace('{id}', explainResult.matched_rule_id ?? '')}
                 </small>
               </div>
             </div>
           </div>
         {/if}
       {:else if activeSheet === 'advanced'}
-        <p class="sheet-note">
-          Дополнительные инструменты для тонкой проверки стратегий, правил и приватности. В обычной
-          работе их можно не трогать.
-        </p>
+        <p class="sheet-note">{s.advancedNote}</p>
         <div class="group">
           <button
             type="button"
@@ -3035,8 +3006,8 @@
             }}
           >
             <div class="spacer">
-              <strong>Сравнение стратегий и проверка Lua</strong>
-              <small>Чем отличаются два профиля Flowseal и безопасен ли скрипт</small>
+              <strong>{s.advStudioTitle}</strong>
+              <small>{s.advStudioSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -3050,8 +3021,8 @@
             }}
           >
             <div class="spacer">
-              <strong>Тест правил (офлайн)</strong>
-              <small>Проверка ваших правил на 3 тестовых сайтах без захвата трафика</small>
+              <strong>{s.advLabTitle}</strong>
+              <small>{s.advLabSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -3064,8 +3035,8 @@
             }}
           >
             <div class="spacer">
-              <strong>Память сетей</strong>
-              <small>Какие стратегии лучше работали на этом ПК (можно очистить)</small>
+              <strong>{s.advMemoryTitle}</strong>
+              <small>{s.advMemorySub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -3078,8 +3049,8 @@
             }}
           >
             <div class="spacer">
-              <strong>Анонимная статистика (Radar)</strong>
-              <small>По умолчанию полностью выключена</small>
+              <strong>{s.advRadarTitle}</strong>
+              <small>{s.advRadarSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -3094,8 +3065,8 @@
             }}
           >
             <div class="spacer">
-              <strong>Проверка совместимости (Hybrid)</strong>
-              <small>Только если подключаете сторонний прокси-движок рядом с Zapret2</small>
+              <strong>{s.advHybridTitle}</strong>
+              <small>{s.advHybridSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -3108,23 +3079,19 @@
             }}
           >
             <div class="spacer">
-              <strong>Защита плагинов</strong>
-              <small>Ограничения прав и запрет непроверенных расширений</small>
+              <strong>{s.advPluginsTitle}</strong>
+              <small>{s.advPluginsSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
         </div>
       {:else if activeSheet === 'hybridChecker'}
-        <p class="sheet-note">
-          Гибридный режим позволяет запускать <strong>Zapret2</strong> и <strong>прокси Mihomo</strong>
-          вместе. Здесь можно проверить вашу комбинацию, чтобы движки не мешали друг другу и не
-          создали петлю трафика.
-        </p>
+        <p class="sheet-note">{s.hybridNote}</p>
         <div class="group">
           <div class="item">
             <div class="spacer">
-              <strong>Zapret2 (обход на портах 80 и 443)</strong>
-              <small>Основной движок обхода блокировок</small>
+              <strong>{s.hybridZapretTitle}</strong>
+              <small>{s.hybridZapretSub}</small>
             </div>
             <button
               type="button"
@@ -3141,8 +3108,8 @@
           </div>
           <div class="item">
             <div class="spacer">
-              <strong>Mihomo (прокси-движок)</strong>
-              <small>Дополнительный маршрут для отдельных сайтов</small>
+              <strong>{s.hybridMihomoTitle}</strong>
+              <small>{s.hybridMihomoSub}</small>
             </div>
             <button
               type="button"
@@ -3159,8 +3126,8 @@
           </div>
           <div class="item">
             <div class="spacer">
-              <strong>Глобальный TUN в Mihomo</strong>
-              <small>Нельзя включать вместе с Zapret2 — будет конфликт перехвата</small>
+              <strong>{s.hybridTunTitle}</strong>
+              <small>{s.hybridTunSub}</small>
             </div>
             <button
               type="button"
@@ -3177,8 +3144,8 @@
           </div>
           <div class="item">
             <div class="spacer">
-              <strong>Проверено на тестовой Windows VM</strong>
-              <small>Подтверждение безопасности связки перед включением</small>
+              <strong>{s.hybridVmTitle}</strong>
+              <small>{s.hybridVmSub}</small>
             </div>
             <button
               type="button"
@@ -3195,7 +3162,7 @@
           </div>
         </div>
         <label class="field">
-          Локальный порт прокси Mihomo (например, 7890; порт 443 вызовет конфликт)
+          {s.hybridPortLabel}
           <input
             type="number"
             bind:value={hybridProxyPort}
@@ -3205,82 +3172,79 @@
           />
         </label>
         <button type="button" class="pill primary" onclick={() => void runHybridValidation()}>
-          Проверить совместимость
+          {s.hybridCheckBtn}
         </button>
         {#if hybridResult}
           <div class="group" style="margin-top:10px">
             <div class="item">
               <div class="spacer">
-                <strong>Конфликтов нет: {hybridResult.mode_summary}</strong>
+                <strong>{s.hybridNoConflicts} {hybridResult.mode_summary}</strong>
                 {#if hybridResult.warnings.length > 0}
                   <small>{hybridResult.warnings[0]}</small>
                 {/if}
               </div>
-              <span class="tag good">ОК</span>
+              <span class="tag good">{s.ok}</span>
             </div>
           </div>
         {:else if hybridError}
           <div class="group" style="margin-top:10px">
             <div class="item">
               <div class="spacer">
-                <strong>Связка заблокирована защитой</strong>
+                <strong>{s.hybridBlockedTitle}</strong>
                 <small>{hybridError}</small>
               </div>
-              <span class="tag">Конфликт</span>
+              <span class="tag">{s.hybridConflictTag}</span>
             </div>
           </div>
         {/if}
       {:else if activeSheet === 'gamingGuard'}
-        <p class="sheet-note">
-          Пускает игровой трафик <strong>напрямую</strong>, чтобы не рос пинг и не срабатывал
-          античит. Укажите подсеть или UDP-порт игры. Фильтр по имени <code>.exe</code> в Zapret2
-          не поддерживается — если введёте его, приложение честно предупредит об этом.
-        </p>
+        <p class="sheet-note">{s.gamingNote}</p>
         <label class="field">
-          Игровая подсеть (IP/маска)
+          {s.gamingCidrLabel}
           <input bind:value={gamingCidr} placeholder="198.51.100.0/24" />
         </label>
         <label class="field">
-          Игровой UDP-порт
+          {s.gamingPortLabel}
           <input type="number" bind:value={gamingPort} min="1" max="65535" />
         </label>
         <label class="field">
-          Файл игры (.exe — для проверки ограничений движка)
+          {s.gamingExeLabel}
           <input bind:value={gamingApp} placeholder="cs2.exe" />
         </label>
         <button type="button" class="pill primary" onclick={() => void runGamingGuardPreview()}>
-          Проверить игровые правила
+          {s.gamingCheckBtn}
         </button>
         {#if gamingPreview}
           <div class="group" style="margin-top:10px">
             {#each gamingPreview.direct_rules as r (r.id)}
               <div class="item">
                 <div class="spacer">
-                  <strong>Игровое правило ({r.id})</strong>
-                  <small>Подсеть {r.ip_cidr ?? 'любая'} · UDP {r.port ?? 'любой'}</small>
+                  <strong>{s.gamingRuleTitle.replace('{id}', r.id)}</strong>
+                  <small>
+                    {s.gamingRuleSub
+                      .replace('{cidr}', r.ip_cidr ?? s.gamingAny)
+                      .replace('{port}', String(r.port ?? s.gamingAny))}
+                  </small>
                 </div>
-                <span class="tag good">Напрямую</span>
+                <span class="tag good">{t.actionDirect}</span>
               </div>
             {/each}
             {#each gamingPreview.warnings as w (w.exclusion_id)}
               <div class="item">
                 <div class="spacer">
-                  <strong>Фильтр по .exe не поддерживается</strong>
-                  <small>Zapret2 работает на сетевом уровне и не видит имя программы — используйте подсеть или порт.</small>
+                  <strong>{s.gamingExeUnsupportedTitle}</strong>
+                  <small>{s.gamingExeUnsupportedSub}</small>
                 </div>
-                <span class="tag">Важно</span>
+                <span class="tag">{s.important}</span>
               </div>
             {/each}
           </div>
         {/if}
       {:else if activeSheet === 'studio'}
-        <p class="sheet-note">
-          Помогает сравнить любые две стратегии Flowseal между собой (увидеть, какие аргументы и
-          файлы отличаются) и безопасно проверить Lua-код на опасные системные команды без запуска.
-        </p>
+        <p class="sheet-note">{s.studioNote}</p>
         {#if importedProfiles.length >= 2}
           <label class="field">
-            Первая стратегия
+            {s.studioFirstLabel}
             <select bind:value={studioBase}>
               {#each importedProfiles as p (p.name)}
                 <option value={p.name}>{p.name}</option>
@@ -3288,7 +3252,7 @@
             </select>
           </label>
           <label class="field">
-            Вторая стратегия
+            {s.studioSecondLabel}
             <select bind:value={studioTarget}>
               {#each importedProfiles as p (p.name)}
                 <option value={p.name}>{p.name}</option>
@@ -3296,7 +3260,7 @@
             </select>
           </label>
           <button type="button" class="pill primary" onclick={() => void runStudioDiff()}>
-            Показать отличия
+            {s.studioDiffBtn}
           </button>
           {#if studioDiffResult}
             <div class="group" style="margin-top:8px">
@@ -3304,46 +3268,50 @@
                 <div class="spacer">
                   <strong>{studioDiffResult.from_name} → {studioDiffResult.to_name}</strong>
                   <small>
-                    Аргументы: +{studioDiffResult.added_args.length} / −{studioDiffResult.removed_args.length}
-                    · Файлы: +{studioDiffResult.added_files.length} / −{studioDiffResult.removed_files.length}
+                    {s.studioArgsFiles
+                      .replace('{aa}', String(studioDiffResult.added_args.length))
+                      .replace('{ra}', String(studioDiffResult.removed_args.length))
+                      .replace('{af}', String(studioDiffResult.added_files.length))
+                      .replace('{rf}', String(studioDiffResult.removed_files.length))}
                   </small>
                 </div>
               </div>
             </div>
           {/if}
         {:else}
-          <p class="sheet-note">Сначала скачайте стратегии Flowseal 2.0.0 во вкладке «Правила».</p>
+          <p class="sheet-note">{s.studioDownloadFirst}</p>
         {/if}
         <label class="field" style="margin-top:12px">
-          Проверка Lua-скрипта на безопасность (попробуйте вписать <code>os.execute</code>)
+          {s.studioLuaLabel}
           <textarea rows="3" bind:value={studioLuaSource}></textarea>
         </label>
         <button type="button" class="pill" onclick={() => void runStudioLuaCheck()}>
-          Проверить скрипт без запуска
+          {s.studioLuaCheckBtn}
         </button>
         {#if studioLuaResult}
           <p class="sheet-note" style="margin-top:8px">
-            <strong>Безопасно ({studioLuaResult.bytes} Б):</strong> {studioLuaResult.note}
+            <strong>{s.studioLuaSafe.replace('{bytes}', String(studioLuaResult.bytes))}</strong> {studioLuaResult.note}
           </p>
         {:else if studioLuaError}
           <p class="sheet-note" style="margin-top:8px">
-            <strong>Заблокировано:</strong> {studioLuaError}
+            <strong>{s.studioLuaBlocked}</strong> {studioLuaError}
           </p>
         {/if}
       {:else if activeSheet === 'packetLab'}
-        <p class="sheet-note">
-          Проверяет ваши текущие правила на 3 встроенных примерах (YouTube, Discord и обычный сайт)
-          полностью офлайн — ваш реальный трафик при этом не перехватывается.
-        </p>
+        <p class="sheet-note">{s.labNote}</p>
         <button type="button" class="pill primary" onclick={() => void runPacketLabReplay()}>
-          Запустить проверку правил
+          {s.labRunBtn}
         </button>
         {#if labReport}
           <div class="group" style="margin-top:10px">
             <div class="item">
               <div class="spacer">
-                <strong>Совпало {labReport.matched_expected} из {labReport.total_fixtures}</strong>
-                <small>Хеш теста: {labReport.scenario_sha256.slice(0, 14)}…</small>
+                <strong>
+                  {s.labMatched
+                    .replace('{ok}', String(labReport.matched_expected))
+                    .replace('{total}', String(labReport.total_fixtures))}
+                </strong>
+                <small>{s.labHashPrefix} {labReport.scenario_sha256.slice(0, 14)}…</small>
               </div>
               <span class="tag good">
                 {labReport.matched_expected}/{labReport.total_fixtures}
@@ -3352,7 +3320,7 @@
             {#each labReport.mismatches as m (m)}
               <div class="item">
                 <div class="spacer">
-                  <strong>Отличие от эталона</strong>
+                  <strong>{s.labMismatch}</strong>
                   <small>{m}</small>
                 </div>
               </div>
@@ -3360,19 +3328,20 @@
           </div>
         {/if}
       {:else if activeSheet === 'memory'}
-        <p class="sheet-note">
-          Приложение может запоминать локально на вашем компьютере, какая стратегия лучше работала
-          в текущей сети. Эти данные никуда не отправляются и автоматически устаревают.
-        </p>
+        <p class="sheet-note">{s.memoryNote}</p>
         {#if memoryRecords.length === 0}
-          <p class="sheet-note">Сохранённых записей пока нет.</p>
+          <p class="sheet-note">{s.memoryEmpty}</p>
         {:else}
           <div class="group">
             {#each memoryRecords as rec (`${rec.network_alias}-${rec.profile_name}`)}
               <div class="item">
                 <div class="spacer">
                   <strong>{rec.network_alias} · {rec.profile_name}</strong>
-                  <small>Успешно: {rec.success_count} · Ошибок: {rec.failure_count}</small>
+                  <small>
+                    {s.memoryStats
+                      .replace('{ok}', String(rec.success_count))
+                      .replace('{fail}', String(rec.failure_count))}
+                  </small>
                 </div>
                 <span class="tag">{rec.backend_id}</span>
               </div>
@@ -3380,20 +3349,18 @@
           </div>
         {/if}
         <button type="button" class="pill" onclick={() => void clearAllMemory()}>
-          Очистить память сетей
+          {s.memoryClearBtn}
         </button>
       {:else if activeSheet === 'radar'}
-        <p class="sheet-note">
-          Добровольная анонимная статистика успешности стратегий. По умолчанию <strong>выключена</strong>.
-          Никакие IP-адреса, посещённые сайты или идентификаторы ПК никогда не собираются.
-        </p>
+        <p class="sheet-note">{s.radarNote}</p>
         <div class="group">
           <div class="item">
             <div class="spacer">
-              <strong>Разрешить статистику (Radar)</strong>
+              <strong>{s.radarToggleTitle}</strong>
               <small>
-                Минимум {radarConsent?.min_cohort_size ?? 50} участников · Хранение до
-                {radarConsent?.max_retention_days ?? 30} дней · В сеть сейчас не отправляется
+                {s.radarToggleSub
+                  .replace('{cohort}', String(radarConsent?.min_cohort_size ?? 50))
+                  .replace('{days}', String(radarConsent?.max_retention_days ?? 30))}
               </small>
             </div>
             <button
@@ -3408,38 +3375,36 @@
           </div>
         </div>
       {:else if activeSheet === 'plugins'}
-        <p class="sheet-note">
-          Здесь показаны правила безопасности для расширений. Любые непроверенные плагины
-          заблокированы по умолчанию, а у разрешённых нет доступа к файлам, интернету и запуску программ.
-        </p>
+        <p class="sheet-note">{s.pluginsNote}</p>
         {#if pluginPolicy}
           <div class="group">
             <div class="item">
               <div class="spacer">
-                <strong>Непроверенные плагины</strong>
-                <small>Запуск сторонних модулей без подписи</small>
+                <strong>{s.pluginsUntrustedTitle}</strong>
+                <small>{s.pluginsUntrustedSub}</small>
               </div>
-              <span class="tag">{pluginPolicy.allow_untrusted ? 'Разрешено' : 'Запрещено'}</span>
+              <span class="tag">{pluginPolicy.allow_untrusted ? s.pluginsAllowed : s.pluginsDenied}</span>
             </div>
             <div class="item">
               <div class="spacer">
-                <strong>Что разрешено доверенным плагинам</strong>
-                <small>Только чтение статуса доступности и обезличенных событий</small>
+                <strong>{s.pluginsTrustedTitle}</strong>
+                <small>{s.pluginsTrustedSub}</small>
               </div>
             </div>
             <div class="item">
               <div class="spacer">
-                <strong>Ограничения ресурсов</strong>
+                <strong>{s.pluginsQuotaTitle}</strong>
                 <small>
-                  Память до {Math.round(pluginPolicy.max_quota.max_memory_bytes / 1024 / 1024)} МБ ·
-                  Время до {pluginPolicy.max_quota.max_execution_ms} мс
+                  {s.pluginsQuotaSub
+                    .replace('{mb}', String(Math.round(pluginPolicy.max_quota.max_memory_bytes / 1024 / 1024)))
+                    .replace('{ms}', String(pluginPolicy.max_quota.max_execution_ms))}
                 </small>
               </div>
             </div>
           </div>
         {/if}
       {:else if activeSheet === 'generator'}
-        <div class="gen-mode-tabs" role="tablist" aria-label="Режим генератора">
+        <div class="gen-mode-tabs" role="tablist" aria-label="Generator mode">
           <button
             type="button"
             role="tab"
@@ -3448,7 +3413,7 @@
             class:active={genMode === 'simple'}
             onclick={() => (genMode = 'simple')}
           >
-            Упрощённый
+            {s.genTabSimple}
           </button>
           <button
             type="button"
@@ -3461,15 +3426,12 @@
               void previewGeneratedStrategy();
             }}
           >
-            Сложный
+            {s.genTabAdvanced}
           </button>
         </div>
 
         {#if genMode === 'simple'}
-          <p class="sheet-note">
-            Выберите готовый сценарий под ваши задачи или соберите сразу 3 разных умных варианта в
-            один клик — без сложных параметров.
-          </p>
+          <p class="sheet-note">{s.genSimpleNote}</p>
 
           <button
             type="button"
@@ -3477,11 +3439,11 @@
             disabled={genBusy}
             onclick={() => void runSmartPackGenerator()}
           >
-            {genBusy ? 'Подбираем варианты…' : 'Подобрать 3 умных варианта'}
+            {genBusy ? s.genSmartPackBusy : s.genSmartPackBtn}
           </button>
 
           {#if smartPack.length > 0}
-            <div class="section-head"><b>Готовые варианты (выберите любой)</b></div>
+            <div class="section-head"><b>{s.genReadyVariants}</b></div>
             <div class="group">
               {#each smartPack as item (item.profile.name)}
                 <div class="item">
@@ -3495,23 +3457,23 @@
                     disabled={genBusy}
                     onclick={() => void saveAndApplyStrategy(item.spec)}
                   >
-                    Применить
+                    {s.apply}
                   </button>
                 </div>
               {/each}
             </div>
           {/if}
 
-          <div class="section-head"><b>Или выберите цель</b></div>
-          <div class="gen-preset-grid" role="group" aria-label="Выбор цели">
+          <div class="section-head"><b>{s.genOrGoal}</b></div>
+          <div class="gen-preset-grid" role="group" aria-label={s.genOrGoal}>
             <button
               type="button"
               class="gen-preset-card"
               class:active={genPreset === 'balanced'}
               onclick={() => applyGeneratorPreset('balanced')}
             >
-              <strong>Баланс</strong>
-              <small>Для YouTube, Discord и всех сайтов</small>
+              <strong>{s.genPresetBalanced}</strong>
+              <small>{s.genPresetBalancedSub}</small>
             </button>
             <button
               type="button"
@@ -3519,8 +3481,8 @@
               class:active={genPreset === 'aggressive_tspu'}
               onclick={() => applyGeneratorPreset('aggressive_tspu')}
             >
-              <strong>Анти-ТСПУ</strong>
-              <small>Усиленный обход при жёстких блоках</small>
+              <strong>{s.genPresetTspu}</strong>
+              <small>{s.genPresetTspuSub}</small>
             </button>
             <button
               type="button"
@@ -3528,8 +3490,8 @@
               class:active={genPreset === 'sni_shield'}
               onclick={() => applyGeneratorPreset('sni_shield')}
             >
-              <strong>SNI-Щит</strong>
-              <small>Скрывает имя открываемого сайта</small>
+              <strong>{s.genPresetSni}</strong>
+              <small>{s.genPresetSniSub}</small>
             </button>
             <button
               type="button"
@@ -3537,13 +3499,13 @@
               class:active={genPreset === 'low_latency'}
               onclick={() => applyGeneratorPreset('low_latency')}
             >
-              <strong>Мин. пинг</strong>
-              <small>Лёгкий режим для игр и звонков</small>
+              <strong>{s.genPresetPing}</strong>
+              <small>{s.genPresetPingSub}</small>
             </button>
           </div>
 
-          <div class="section-head"><b>Что нужно открывать</b></div>
-          <div class="log-filters" role="group" aria-label="Сервисы">
+          <div class="section-head"><b>{s.genWhatToOpen}</b></div>
+          <div class="log-filters" role="group" aria-label="Services">
             <button
               type="button"
               class="log-chip"
@@ -3566,7 +3528,7 @@
               class:active={genGeneral}
               onclick={() => (genGeneral = !genGeneral)}
             >
-              Общие сайты
+              {s.genChipGeneral}
             </button>
             <button
               type="button"
@@ -3574,12 +3536,12 @@
               class:active={genGameFilter}
               onclick={() => (genGameFilter = !genGameFilter)}
             >
-              Игровые порты
+              {s.genChipGamePorts}
             </button>
           </div>
 
           <label class="field">
-            Свои сайты (необязательно, через запятую)
+            {s.genCustomSitesLabel}
             <input bind:value={genDomainsText} placeholder="x.com, instagram.com, rutracker.org" />
           </label>
 
@@ -3590,22 +3552,19 @@
             disabled={genBusy}
             onclick={() => void saveAndApplyStrategy(buildGeneratorSpec())}
           >
-            {genBusy ? 'Создаём…' : 'Создать и применить'}
+            {genBusy ? s.genCreating : s.genCreateApplyBtn}
           </button>
         {:else}
-          <p class="sheet-note">
-            Полный контроль над флагами <strong>Zapret2 v1.0.7</strong> (`lua-desync`, `split_pos`,
-            `seqovl`, QUIC, YouTube WS и пользовательские домены) с проверкой перед запуском.
-          </p>
+          <p class="sheet-note">{s.genAdvNote}</p>
 
-          <div class="log-filters" role="group" aria-label="Базовый пресет">
+          <div class="log-filters" role="group" aria-label="Base preset">
             <button
               type="button"
               class="log-chip"
               class:active={genPreset === 'balanced'}
               onclick={() => applyGeneratorPreset('balanced')}
             >
-              Баланс
+              {s.genPresetBalanced}
             </button>
             <button
               type="button"
@@ -3613,7 +3572,7 @@
               class:active={genPreset === 'aggressive_tspu'}
               onclick={() => applyGeneratorPreset('aggressive_tspu')}
             >
-              Анти-ТСПУ
+              {s.genPresetTspu}
             </button>
             <button
               type="button"
@@ -3621,7 +3580,7 @@
               class:active={genPreset === 'sni_shield'}
               onclick={() => applyGeneratorPreset('sni_shield')}
             >
-              SNI-Щит
+              {s.genPresetSni}
             </button>
             <button
               type="button"
@@ -3629,17 +3588,17 @@
               class:active={genPreset === 'low_latency'}
               onclick={() => applyGeneratorPreset('low_latency')}
             >
-              Мин. пинг
+              {s.genPresetPing}
             </button>
           </div>
 
           <label class="field">
-            Название стратегии
-            <input bind:value={genName} placeholder="Моя стратегия" />
+            {s.genNameLabel}
+            <input bind:value={genName} placeholder={s.genNamePlaceholder} />
           </label>
 
           <label class="field">
-            Метод обхода TLS (`lua-desync`)
+            {s.genTlsLabel}
             <select
               bind:value={genTls}
               onchange={() => {
@@ -3647,16 +3606,16 @@
                 void previewGeneratedStrategy();
               }}
             >
-              <option value="multisplit">Multisplit + SeqOvl (универсальный)</option>
-              <option value="fake_seq_multisplit">Fake Seq + Multisplit (против жёсткого ТСПУ)</option>
-              <option value="host_fake_split">HostFakeSplit (разрыв SNI-хоста)</option>
-              <option value="fake_tls">Fake TLS (подмена ClientHello)</option>
-              <option value="multidisorder">Multidisorder (перестановка пакетов)</option>
+              <option value="multisplit">{s.genTlsMultisplit}</option>
+              <option value="fake_seq_multisplit">{s.genTlsFakeSeq}</option>
+              <option value="host_fake_split">{s.genTlsHostFake}</option>
+              <option value="fake_tls">{s.genTlsFakeTls}</option>
+              <option value="multidisorder">{s.genTlsMultidisorder}</option>
             </select>
           </label>
 
           <label class="field">
-            Обход QUIC (UDP 443)
+            {s.genQuicLabel}
             <select
               bind:value={genQuic}
               onchange={() => {
@@ -3664,14 +3623,14 @@
                 void previewGeneratedStrategy();
               }}
             >
-              <option value="standard_fake">Стандартный Fake QUIC</option>
-              <option value="dual_fake_udplen">Двойной Fake + UDPLen (усиленный)</option>
-              <option value="disabled">Отключить QUIC-блок</option>
+              <option value="standard_fake">{s.genQuicStandard}</option>
+              <option value="dual_fake_udplen">{s.genQuicDual}</option>
+              <option value="disabled">{s.genQuicDisabled}</option>
             </select>
           </label>
 
           <label class="field">
-            YouTube WS (googlevideo.com)
+            {s.genYtWsLabel}
             <select
               bind:value={genYoutubeWs}
               onchange={() => {
@@ -3682,7 +3641,7 @@
               <option value="ws-disorder">WS Disorder (pos=1,midsld)</option>
               <option value="ws-disorder2">WS Disorder 2 (pos=2,midsld)</option>
               <option value="ws-fake">WS Fake (blob=gz, repeats=11)</option>
-              <option value="disabled">Отключить WS-блок</option>
+              <option value="disabled">{s.genYtWsDisabled}</option>
             </select>
           </label>
 
@@ -3729,7 +3688,7 @@
           </div>
 
           <label class="field">
-            Свои домены (`--hostlist-domains`, через запятую)
+            {s.genCustomDomainsAdvLabel}
             <input bind:value={genDomainsText} placeholder="x.com, instagram.com, rutracker.org" />
           </label>
 
@@ -3750,7 +3709,7 @@
               ></button>
             </div>
             <div class="item">
-              <div class="spacer"><strong>Discord</strong><small>Голос UDP + медиа TCP</small></div>
+              <div class="spacer"><strong>Discord</strong><small>{s.genDiscordSub}</small></div>
               <button
                 type="button"
                 role="switch"
@@ -3765,12 +3724,12 @@
               ></button>
             </div>
             <div class="item">
-              <div class="spacer"><strong>Общие списки</strong><small>list-general + ipset-all</small></div>
+              <div class="spacer"><strong>{s.genGeneralTitle}</strong><small>list-general + ipset-all</small></div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={genGeneral}
-                aria-label="Общие сайты"
+                aria-label={s.genGeneralTitle}
                 class="switch"
                 class:on={genGeneral}
                 onclick={() => {
@@ -3780,12 +3739,12 @@
               ></button>
             </div>
             <div class="item">
-              <div class="spacer"><strong>Игровой фильтр</strong><small>TCP/UDP порты 1024–65535</small></div>
+              <div class="spacer"><strong>{s.genGameFilterTitle}</strong><small>{s.genGameFilterSub}</small></div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={genGameFilter}
-                aria-label="Игровой фильтр"
+                aria-label={s.genGameFilterTitle}
                 class="switch"
                 class:on={genGameFilter}
                 onclick={() => {
@@ -3804,10 +3763,10 @@
                 onclick={() => (genShowRawArgs = !genShowRawArgs)}
               >
                 <div class="spacer">
-                  <strong>Предпросмотр: {genPreview.profile.args.length} флагов</strong>
+                  <strong>{s.genPreviewFlags.replace('{count}', String(genPreview.profile.args.length))}</strong>
                   <small>{genPreview.blocks_summary.join(' · ')}</small>
                 </div>
-                <span class="tag">{genShowRawArgs ? 'Скрыть' : 'Флаги'}</span>
+                <span class="tag">{genShowRawArgs ? s.genHide : s.genFlags}</span>
               </button>
             </div>
             {#if genShowRawArgs}
@@ -3822,7 +3781,7 @@
               disabled={genBusy}
               onclick={() => void previewGeneratedStrategy()}
             >
-              Обновить состав
+              {s.genRefreshBtn}
             </button>
             <button
               type="button"
@@ -3830,7 +3789,7 @@
               disabled={genBusy}
               onclick={() => void saveAndApplyStrategy(buildGeneratorSpec())}
             >
-              Сохранить и применить
+              {s.genSaveApplyBtn}
             </button>
           </div>
         {/if}
