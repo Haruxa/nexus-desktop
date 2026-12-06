@@ -4,8 +4,13 @@
 //! hands it a freshly generated per-session Bearer token strictly via `NEXUS_API_TOKEN` env,
 //! waits for its single-line `--ready-json` readiness handshake, and passes `{ api_base, token }`
 //! to the Svelte 5 UI via `get_api_bootstrap`.
+//!
+//! If `nexusd.exe` is missing, the client opens cleanly and provides `download_and_start_core`
+//! to fetch & SHA256-verify the official `nexus-core` GitHub Release and start it live.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod core_download;
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -16,6 +21,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 use uuid::Uuid;
+
+use crate::core_download::{download_and_verify_core, effective_core_source, load_installed_meta};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -30,6 +37,11 @@ struct ApiBootstrap {
     api_base: String,
     token: String,
     core_error: Option<String>,
+    core_installed: bool,
+    core_binary: Option<String>,
+    core_repo: String,
+    core_tag: Option<String>,
+    core_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,15 +50,14 @@ struct ReadyEnvelope {
     api_base: String,
 }
 
-struct SidecarGuard {
-    child: Arc<Mutex<Option<Child>>>,
+struct CoreRuntime {
+    bootstrap: ApiBootstrap,
+    child: Option<Child>,
 }
 
-impl SidecarGuard {
-    fn shutdown(&self) {
-        if let Ok(mut guard) = self.child.lock()
-            && let Some(mut child) = guard.take()
-        {
+impl CoreRuntime {
+    fn stop_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
             // Dropping stdin signals `--exit-on-stdin-eof`; follow up with kill if needed.
             drop(child.stdin.take());
             std::thread::sleep(Duration::from_millis(120));
@@ -56,15 +67,61 @@ impl SidecarGuard {
     }
 }
 
-impl Drop for SidecarGuard {
-    fn drop(&mut self) {
-        self.shutdown();
+#[derive(Clone)]
+struct CoreHostState {
+    inner: Arc<Mutex<CoreRuntime>>,
+}
+
+impl CoreHostState {
+    fn shutdown(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.stop_child();
+        }
     }
 }
 
 #[tauri::command]
-fn get_api_bootstrap(state: tauri::State<'_, ApiBootstrap>) -> ApiBootstrap {
-    state.inner().clone()
+fn get_api_bootstrap(state: tauri::State<'_, CoreHostState>) -> ApiBootstrap {
+    match state.inner.lock() {
+        Ok(guard) => guard.bootstrap.clone(),
+        Err(_) => empty_bootstrap(Some(
+            "Внутренняя ошибка блокировки состояния ядра".to_owned(),
+        )),
+    }
+}
+
+/// Downloads and SHA256-verifies `nexusd.exe` from GitHub Releases, stops any previous sidecar,
+/// starts the freshly verified daemon, and returns the live `ApiBootstrap`.
+#[tauri::command]
+async fn download_and_start_core(
+    state: tauri::State<'_, CoreHostState>,
+    repo: Option<String>,
+    tag: Option<String>,
+) -> Result<ApiBootstrap, String> {
+    // Stop running sidecar first so Windows unlocks `nexusd.exe` before atomic replace.
+    if let Ok(mut guard) = state.inner.lock() {
+        guard.stop_child();
+    }
+
+    let meta = tauri::async_runtime::spawn_blocking(move || {
+        download_and_verify_core(repo.as_deref(), tag.as_deref())
+    })
+    .await
+    .map_err(|err| format!("Фоновая задача загрузки прервана: {err}"))??;
+
+    let bin_path = PathBuf::from(&meta.binary_path);
+    let (bootstrap, child) = spawn_nexusd_from_path(Some(bin_path));
+    if let Some(err) = bootstrap.core_error.clone() {
+        return Err(err);
+    }
+
+    if let Ok(mut guard) = state.inner.lock() {
+        guard.stop_child();
+        guard.bootstrap = bootstrap.clone();
+        guard.child = child;
+    }
+
+    Ok(bootstrap)
 }
 
 #[tauri::command]
@@ -128,6 +185,21 @@ fn generate_session_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+fn empty_bootstrap(core_error: Option<String>) -> ApiBootstrap {
+    let src = effective_core_source();
+    let meta = load_installed_meta();
+    ApiBootstrap {
+        api_base: "http://127.0.0.1:17777".to_owned(),
+        token: String::new(),
+        core_error,
+        core_installed: false,
+        core_binary: meta.as_ref().map(|m| m.binary_path.clone()),
+        core_repo: src.repo,
+        core_tag: meta.as_ref().map(|m| m.tag.clone()),
+        core_sha256: meta.map(|m| m.sha256),
+    }
+}
+
 fn locate_nexusd_binary() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("NEXUS_CORE_BIN") {
         let p = PathBuf::from(explicit.trim());
@@ -178,21 +250,15 @@ fn locate_nexusd_binary() -> Option<PathBuf> {
     None
 }
 
-fn spawn_nexusd_sidecar() -> (ApiBootstrap, SidecarGuard) {
+fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Option<Child>) {
     let token = generate_session_token();
-    let Some(bin_path) = locate_nexusd_binary() else {
+    let Some(bin_path) = explicit_path.or_else(locate_nexusd_binary) else {
         return (
-            ApiBootstrap {
-                api_base: "http://127.0.0.1:17777".to_owned(),
-                token: String::new(),
-                core_error: Some(
-                    "Не найден бинарник ядра nexusd.exe. Поместите nexusd.exe рядом с NexusCore.exe или задайте NEXUS_CORE_BIN."
-                        .to_owned(),
-                ),
-            },
-            SidecarGuard {
-                child: Arc::new(Mutex::new(None)),
-            },
+            empty_bootstrap(Some(
+                "Ядро nexus-core (nexusd.exe) ещё не скачано. Нажмите «Скачать ядро с GitHub»."
+                    .to_owned(),
+            )),
+            None,
         );
     };
 
@@ -218,14 +284,8 @@ fn spawn_nexusd_sidecar() -> (ApiBootstrap, SidecarGuard) {
         Ok(c) => c,
         Err(err) => {
             return (
-                ApiBootstrap {
-                    api_base: "http://127.0.0.1:17777".to_owned(),
-                    token: String::new(),
-                    core_error: Some(format!("Не удалось запустить nexusd: {err}")),
-                },
-                SidecarGuard {
-                    child: Arc::new(Mutex::new(None)),
-                },
+                empty_bootstrap(Some(format!("Не удалось запустить nexusd: {err}"))),
+                None,
             );
         }
     };
@@ -233,14 +293,8 @@ fn spawn_nexusd_sidecar() -> (ApiBootstrap, SidecarGuard) {
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         return (
-            ApiBootstrap {
-                api_base: "http://127.0.0.1:17777".to_owned(),
-                token: String::new(),
-                core_error: Some("Не удалось получить stdout от nexusd".to_owned()),
-            },
-            SidecarGuard {
-                child: Arc::new(Mutex::new(None)),
-            },
+            empty_bootstrap(Some("Не удалось получить stdout от nexusd".to_owned())),
+            None,
         );
     };
 
@@ -272,53 +326,50 @@ fn spawn_nexusd_sidecar() -> (ApiBootstrap, SidecarGuard) {
         }
     });
 
+    let src = effective_core_source();
+    let meta = load_installed_meta();
+
     match rx.recv_timeout(SIDECAR_READY_TIMEOUT) {
         Ok(Ok(api_base)) => (
             ApiBootstrap {
                 api_base,
                 token,
                 core_error: None,
+                core_installed: true,
+                core_binary: Some(bin_path.to_string_lossy().into_owned()),
+                core_repo: src.repo,
+                core_tag: meta.as_ref().map(|m| m.tag.clone()),
+                core_sha256: meta.map(|m| m.sha256),
             },
-            SidecarGuard {
-                child: Arc::new(Mutex::new(Some(child))),
-            },
+            Some(child),
         ),
         Ok(Err(reason)) => {
             let _ = child.kill();
             let _ = child.wait();
-            (
-                ApiBootstrap {
-                    api_base: "http://127.0.0.1:17777".to_owned(),
-                    token: String::new(),
-                    core_error: Some(reason),
-                },
-                SidecarGuard {
-                    child: Arc::new(Mutex::new(None)),
-                },
-            )
+            (empty_bootstrap(Some(reason)), None)
         }
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
             (
-                ApiBootstrap {
-                    api_base: "http://127.0.0.1:17777".to_owned(),
-                    token: String::new(),
-                    core_error: Some("Таймаут запуска локального ядра nexusd (10с)".to_owned()),
-                },
-                SidecarGuard {
-                    child: Arc::new(Mutex::new(None)),
-                },
+                empty_bootstrap(Some(
+                    "Таймаут запуска локального ядра nexusd (10с)".to_owned(),
+                )),
+                None,
             )
         }
     }
 }
 
 fn main() {
-    let (bootstrap, sidecar_guard) = spawn_nexusd_sidecar();
+    let (bootstrap, child) = spawn_nexusd_from_path(None);
+    let host_state = CoreHostState {
+        inner: Arc::new(Mutex::new(CoreRuntime { bootstrap, child })),
+    };
+    let cleanup_state = host_state.clone();
 
     if let Err(err) = tauri::Builder::default()
-        .manage(bootstrap)
+        .manage(host_state)
         .setup(|app| {
             if let Some(icon) = app.default_window_icon().cloned()
                 && let Some(window) = app.get_webview_window("main")
@@ -329,6 +380,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_api_bootstrap,
+            download_and_start_core,
             window_minimize,
             window_close,
             window_start_dragging,
@@ -339,5 +391,5 @@ fn main() {
         eprintln!("tauri runtime error: {err}");
     }
 
-    sidecar_guard.shutdown();
+    cleanup_state.shutdown();
 }

@@ -68,7 +68,8 @@
     | 'plugins'
     | 'generator'
     | 'tgws'
-    | 'clashImport';
+    | 'clashImport'
+    | 'coreUpdate';
 
   interface LogItem {
     time: string;
@@ -124,6 +125,16 @@
   let clashDragOver = $state(false);
   let clashBusy = $state(false);
   let clashReport = $state<ClashImportReportDto | null>(null);
+
+  // Decoupled nexus-core sidecar download & update state
+  let coreInstalled = $state(false);
+  let coreBinaryPath = $state<string | null>(null);
+  let coreRepoInput = $state('nexus-core/nexus-core');
+  let coreTagInput = $state('latest');
+  let coreInstalledTag = $state<string | null>(null);
+  let coreInstalledSha256 = $state<string | null>(null);
+  let coreDownloading = $state(false);
+  let tauriAvailable = $state(false);
 
   // Flowseal static profile import & auto-sync state
   let flowsealDir = $state('');
@@ -1405,20 +1416,74 @@
   async function bootstrapFromTauri() {
     const invoke = getTauriInvoke();
     if (!invoke) return;
+    tauriAvailable = true;
     try {
       const boot = await invoke<{
         api_base: string;
         token: string;
         core_error?: string | null;
+        core_installed?: boolean;
+        core_binary?: string | null;
+        core_repo?: string;
+        core_tag?: string | null;
+        core_sha256?: string | null;
       }>('get_api_bootstrap');
       apiBase = boot.api_base;
       apiToken = boot.token;
+      coreInstalled = Boolean(boot.core_installed);
+      coreBinaryPath = boot.core_binary ?? null;
+      if (boot.core_repo) coreRepoInput = boot.core_repo;
+      coreInstalledTag = boot.core_tag ?? null;
+      coreInstalledSha256 = boot.core_sha256 ?? null;
       if (boot.core_error) {
         lastError = boot.core_error;
         pushLog('ERR', boot.core_error);
       }
     } catch {
       // ignore outside Tauri
+    }
+  }
+
+  async function downloadCoreFromGithub() {
+    const invoke = getTauriInvoke();
+    if (!invoke) {
+      notify('Автозагрузка ядра работает внутри приложения NexusCore.exe');
+      return;
+    }
+    if (coreDownloading) return;
+    coreDownloading = true;
+    try {
+      const boot = await invoke<{
+        api_base: string;
+        token: string;
+        core_error?: string | null;
+        core_installed?: boolean;
+        core_binary?: string | null;
+        core_repo?: string;
+        core_tag?: string | null;
+        core_sha256?: string | null;
+      }>('download_and_start_core', {
+        repo: coreRepoInput.trim() || null,
+        tag: coreTagInput.trim() || null,
+      });
+      apiBase = boot.api_base;
+      apiToken = boot.token;
+      coreInstalled = Boolean(boot.core_installed);
+      coreBinaryPath = boot.core_binary ?? null;
+      if (boot.core_repo) coreRepoInput = boot.core_repo;
+      coreInstalledTag = boot.core_tag ?? null;
+      coreInstalledSha256 = boot.core_sha256 ?? null;
+      lastError = boot.core_error ?? null;
+      await refreshStatus();
+      notify(`Ядро nexus-core (${coreInstalledTag ?? 'latest'}) проверено по SHA256 и запущено`);
+      if (activeSheet === 'coreUpdate') activeSheet = null;
+    } catch (err) {
+      const msg = String(err);
+      lastError = msg;
+      pushLog('ERR', `Ошибка загрузки ядра: ${msg}`);
+      notify(msg);
+    } finally {
+      coreDownloading = false;
     }
   }
 
@@ -1552,6 +1617,25 @@
               <span>{formatCoreStateSub(coreState, lastError)}</span>
             </div>
           </div>
+
+          {#if tauriAvailable && !connected && !coreInstalled}
+            <button
+              class="gen-banner"
+              type="button"
+              style="margin-bottom:8px"
+              disabled={coreDownloading}
+              onclick={() => (activeSheet = 'coreUpdate')}
+            >
+              <span class="bento-ico gen-ico" aria-hidden="true">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3" /></svg>
+              </span>
+              <div class="spacer">
+                <strong>{coreDownloading ? 'Загружаем ядро…' : 'Скачать ядро nexus-core с GitHub'}</strong>
+                <small>Проверит SHA256 из релиза и запустит nexusd.exe автоматически</small>
+              </div>
+              <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+            </button>
+          {/if}
 
           <button class="mode-card" type="button" onclick={() => (activeSheet = 'modeChoice')}>
             <span class="mode-icon" aria-hidden="true">
@@ -1884,6 +1968,20 @@
 
           <div class="section-head"><b>Дополнительно</b></div>
           <div class="group">
+            <button class="item" type="button" onclick={() => (activeSheet = 'coreUpdate')}>
+              <div class="spacer">
+                <strong>Ядро nexus-core (GitHub)</strong>
+                <small>
+                  {coreInstalled
+                    ? `Установлено${coreInstalledTag ? ` · ${coreInstalledTag}` : ' · локальный nexusd.exe'}`
+                    : 'Скачать и проверить nexusd.exe по SHA256 с GitHub Releases'}
+                </small>
+              </div>
+              <span class="tag" class:good={coreInstalled}>
+                {coreInstalled ? (coreInstalledTag ?? 'OK') : 'Скачать'}
+              </span>
+            </button>
+
             <button
               class="item"
               type="button"
@@ -2049,6 +2147,7 @@
           {:else if activeSheet === 'generator'}Умный генератор стратегий
           {:else if activeSheet === 'tgws'}TG WS Proxy (Telegram)
           {:else if activeSheet === 'clashImport'}Импорт Clash / Mihomo (.yaml)
+          {:else if activeSheet === 'coreUpdate'}Ядро nexus-core (GitHub)
           {:else if activeSheet === 'tour'}{TOUR_STEPS[tourStep].title}
           {:else if activeSheet === 'apiConfig'}Локальное соединение
           {:else}О приложении{/if}
@@ -2727,6 +2826,63 @@
             Применить {clashReport.converted_count} правил
           </button>
         {/if}
+      {:else if activeSheet === 'coreUpdate'}
+        <p class="sheet-note">
+          Клиент скачивает официальный бинарник <code>nexusd-windows-x64.exe</code> напрямую из
+          GitHub Releases репозитория ядра, проверяет контрольную сумму по <code>SHA256SUMS.txt</code>
+          (без совпадения SHA256 файл отклоняется) и сразу запускает ядро без перезапуска клиента.
+        </p>
+
+        <div class="group" style="margin-bottom:10px">
+          <div class="item">
+            <div class="spacer">
+              <strong>Статус ядра</strong>
+              <small>{coreBinaryPath ?? 'Ещё не установлено (%LOCALAPPDATA%\\NexusCore\\bin\\nexusd.exe)'}</small>
+            </div>
+            <span class="tag" class:good={coreInstalled}>
+              {coreInstalled ? (coreInstalledTag ?? 'Работает') : 'Нет файла'}
+            </span>
+          </div>
+          {#if coreInstalledSha256}
+            <div class="item">
+              <div class="spacer">
+                <strong>SHA256 проверен</strong>
+                <small style="font-family:var(--font-mono);word-break:break-all">{coreInstalledSha256}</small>
+              </div>
+            </div>
+          {/if}
+        </div>
+
+        <label class="field">
+          Репозиторий ядра на GitHub (owner/repo)
+          <input
+            type="text"
+            bind:value={coreRepoInput}
+            placeholder="your-name/nexus-core"
+          />
+        </label>
+
+        <label class="field">
+          Тег релиза (latest или v0.1.0)
+          <input
+            type="text"
+            bind:value={coreTagInput}
+            placeholder="latest"
+          />
+        </label>
+
+        <button
+          type="button"
+          class="pill primary"
+          disabled={coreDownloading || !tauriAvailable}
+          onclick={() => void downloadCoreFromGithub()}
+        >
+          {coreDownloading
+            ? 'Скачиваем и проверяем SHA256…'
+            : coreInstalled
+              ? 'Обновить ядро с GitHub'
+              : 'Скачать и запустить ядро'}
+        </button>
       {:else if activeSheet === 'doctor'}
         <p class="sheet-note">
           Быстрая безопасная проверка (ничего не меняет в Windows): проверяет права администратора,

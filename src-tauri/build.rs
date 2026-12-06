@@ -3,9 +3,11 @@ fn main() {
     println!("cargo:rerun-if-changed=icons/32x32.png");
     println!("cargo:rerun-if-changed=icons/128x128.png");
     println!("cargo:rerun-if-changed=icons/128x128@2x.png");
-    let windows = tauri_build::WindowsAttributes::new()
-        .window_icon_path("icons/icon.ico")
-        .app_manifest(
+    println!("cargo:rerun-if-env-changed=PROFILE");
+    let mut windows = tauri_build::WindowsAttributes::new().window_icon_path("icons/icon.ico");
+    // Embed UAC requireAdministrator only in release builds so unprivileged `cargo test` works cleanly.
+    if std::env::var("PROFILE").as_deref() == Ok("release") {
+        windows = windows.app_manifest(
             r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
@@ -30,6 +32,7 @@ fn main() {
 </assembly>
 "#,
         );
+    }
     if let Err(err) =
         tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
     {
