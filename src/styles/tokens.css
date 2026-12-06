@@ -1,0 +1,210 @@
+/* Material 3 Expressive semantic design tokens (Rose-Sakura tonal scheme)
+ * Hierarchy: system color/shape/type/motion roles -> glass surface roles -> legacy aliases
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* M3 Color Roles — Dark Tonal Palette */
+  --md-sys-color-surface: #161215;
+  --md-sys-color-surface-dim: #161215;
+  --md-sys-color-surface-container-lowest: #100c0f;
+  --md-sys-color-surface-container-low: #1f191d;
+  --md-sys-color-surface-container: #241e22;
+  --md-sys-color-surface-container-high: #2f282d;
+  --md-sys-color-surface-container-highest: #3a3238;
+
+  --md-sys-color-on-surface: #f3e6ec;
+  --md-sys-color-on-surface-variant: #d3bfc9;
+  --md-sys-color-outline: #9c8993;
+  --md-sys-color-outline-variant: #4f424a;
+
+  --md-sys-color-primary: #ffb0cf;
+  --md-sys-color-on-primary: #5d1137;
+  --md-sys-color-primary-container: #79294e;
+  --md-sys-color-on-primary-container: #ffd9e6;
+
+  --md-sys-color-secondary: #e3bcc9;
+  --md-sys-color-on-secondary: #422933;
+  --md-sys-color-secondary-container: #5b3f4a;
+  --md-sys-color-on-secondary-container: #ffd9e6;
+
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-error-container: #7c1d24;
+  --md-sys-color-on-error-container: #ffdad6;
+
+  --md-sys-color-success: #9edcb9;
+  --md-sys-color-success-container: #1d4632;
+  --md-sys-color-on-success-container: #c4f2d7;
+  --md-sys-color-warning: #f2c68d;
+
+  /* M3 Expressive Frosted Translucent Chrome (blur preserved) */
+  --md-sys-glass-surface: color-mix(in srgb, var(--md-sys-color-surface-container-high) 74%, transparent);
+  --md-sys-glass-surface-strong: color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent);
+  --md-sys-glass-border: color-mix(in srgb, var(--md-sys-color-on-surface) 11%, transparent);
+  --md-sys-glass-highlight: color-mix(in srgb, #ffffff 10%, transparent);
+  --md-sys-glass-blur: blur(24px) saturate(165%);
+  --md-sys-elevation-floating: 0 8px 24px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.22);
+
+  /* M3 Shape Scale */
+  --md-sys-shape-corner-xs: 4px;
+  --md-sys-shape-corner-sm: 8px;
+  --md-sys-shape-corner-md: 12px;
+  --md-sys-shape-corner-lg: 16px;
+  --md-sys-shape-corner-xl: 24px;
+  --md-sys-shape-corner-2xl: 28px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* M3 Typography Families */
+  --font-expressive: 'Google Sans', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-plain: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+
+  /* M3 Expressive Motion Scheme: spatial springs vs effects easing */
+  --md-sys-motion-spatial-fast: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --md-sys-motion-spatial-default: cubic-bezier(0.34, 1.12, 0.26, 1);
+  --md-sys-motion-effects-fast: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-effects-default: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Legacy aliases mapped to semantic M3 tokens */
+  --bg: var(--md-sys-color-surface-container-lowest);
+  --panel: var(--md-sys-color-surface);
+  --low: var(--md-sys-color-surface-container);
+  --high: var(--md-sys-color-surface-container-high);
+  --text: var(--md-sys-color-on-surface);
+  --sub: var(--md-sys-color-on-surface-variant);
+  --primary: var(--md-sys-color-primary);
+  --onprimary: var(--md-sys-color-on-primary);
+  --accent: var(--md-sys-color-secondary-container);
+  --onaccent: var(--md-sys-color-on-secondary-container);
+  --green: var(--md-sys-color-success);
+  --line: var(--md-sys-color-outline-variant);
+  --danger: var(--md-sys-color-error);
+  --warn: var(--md-sys-color-warning);
+  --brand-grad: var(--md-sys-color-primary);
+
+  --spring: var(--md-sys-motion-spatial-fast);
+  --standard: var(--md-sys-motion-effects-default);
+  --spatial: var(--md-sys-motion-spatial-default);
+  --fast: 160ms;
+  --mid: 280ms;
+  --slow: 440ms;
+}
+
+body.light {
+  color-scheme: light;
+
+  /* M3 Color Roles — Light Tonal Palette */
+  --md-sys-color-surface: #fff8fa;
+  --md-sys-color-surface-dim: #e5d9de;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #fdf0f5;
+  --md-sys-color-surface-container: #f7eaef;
+  --md-sys-color-surface-container-high: #f1e4e9;
+  --md-sys-color-surface-container-highest: #ebdee3;
+
+  --md-sys-color-on-surface: #22191d;
+  --md-sys-color-on-surface-variant: #524349;
+  --md-sys-color-outline: #84737a;
+  --md-sys-color-outline-variant: #d7c1ca;
+
+  --md-sys-color-primary: #9c3b68;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #ffd9e6;
+  --md-sys-color-on-primary-container: #3e0021;
+
+  --md-sys-color-secondary: #745662;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #ffd9e6;
+  --md-sys-color-on-secondary-container: #2b151e;
+
+  --md-sys-color-error: #ba1a1a;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-on-error-container: #410002;
+
+  --md-sys-color-success: #1b6b46;
+  --md-sys-color-success-container: #c4f2d7;
+  --md-sys-color-on-success-container: #062e1b;
+  --md-sys-color-warning: #8a5600;
+
+  --md-sys-glass-surface: color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 76%, transparent);
+  --md-sys-glass-surface-strong: color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 82%, transparent);
+  --md-sys-glass-border: color-mix(in srgb, var(--md-sys-color-outline-variant) 76%, transparent);
+  --md-sys-glass-highlight: rgba(255, 255, 255, 0.72);
+  --md-sys-glass-blur: blur(24px) saturate(165%);
+  --md-sys-elevation-floating: 0 8px 24px rgba(34, 25, 29, 0.11), 0 1px 3px rgba(34, 25, 29, 0.08);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: 500 13px/1.4 var(--font-plain);
+  -webkit-font-smoothing: antialiased;
+  transition: background 280ms var(--md-sys-motion-effects-default), color 220ms var(--md-sys-motion-effects-default);
+}
+
+#app {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  cursor: pointer;
+  background: none;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after,
+body.window-hidden *,
+body.window-hidden *::before,
+body.window-hidden *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
