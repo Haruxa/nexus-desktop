@@ -36,11 +36,19 @@
     type YoutubeWsMode,
   } from './lib/api';
   import {
+    LANGUAGES,
+    LANG_STORAGE_KEY,
+    TRANSLATIONS,
+    detectInitialLocale,
+    languageLabel,
+    type Locale,
+  } from './lib/i18n';
+  import {
     formatCoreStateSub,
     formatCoreStateTitle,
     formatServiceState,
   } from './lib/presentation';
-  import { TOUR_STEPS, TOUR_STORAGE_KEY, clampTourStep } from './lib/tour';
+  import { TOUR_STORAGE_KEY, clampTourStep, getTourSteps } from './lib/tour';
 
   type TabId = 'home' | 'routing' | 'settings';
   type SheetId =
@@ -69,7 +77,8 @@
     | 'generator'
     | 'tgws'
     | 'clashImport'
-    | 'coreUpdate';
+    | 'coreUpdate'
+    | 'language';
 
   interface LogItem {
     time: string;
@@ -83,6 +92,21 @@
   let activeSheet = $state<SheetId>(null);
   let themeLight = $state(false);
   let reducedMotion = $state(false);
+  let lang = $state<Locale>(detectInitialLocale());
+  const t = $derived(TRANSLATIONS[lang]);
+  const tourSteps = $derived(getTourSteps(lang));
+
+  function setLanguage(next: Locale) {
+    lang = next;
+    try {
+      document.documentElement.lang = next;
+      localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+    notify(`${TRANSLATIONS[next].languageTitle}: ${languageLabel(next)}`);
+    if (activeSheet === 'language') activeSheet = null;
+  }
 
   // Local API state (auto-bootstrapped inside Tauri 2)
   let apiBase = $state(DEFAULT_API_BASE);
@@ -140,7 +164,7 @@
   let flowsealDir = $state('');
   let importedProfiles = $state<ImportedFlowsealProfileDto[]>([]);
   let binaryChecks = $state<BinaryHashCheckDto[]>([]);
-  let activeProfileName = $state<string>('Нажмите, чтобы скачать Flowseal 2.0.0');
+  let activeProfileName = $state<string | null>(null);
   let importingProfiles = $state(false);
   let autoSyncedOnce = $state(false);
 
@@ -253,78 +277,78 @@
   function modeTitle(mode: CoreMode): string {
     switch (mode) {
       case 'classic':
-        return 'Классический режим';
+        return t.modeClassicTitle;
       case 'smart':
-        return 'Умный режим';
+        return t.modeSmartTitle;
       case 'hybrid':
-        return 'Гибридный режим';
+        return t.modeHybridTitle;
       case 'expert':
-        return 'Экспертный режим';
+        return t.modeExpertTitle;
     }
   }
 
   function modeDesc(mode: CoreMode): string {
     switch (mode) {
       case 'classic':
-        return 'Работает один выбранный вами профиль Flowseal 2.0.0';
+        return t.modeClassicDesc;
       case 'smart':
-        return 'Сам пробует запасной профиль, если сайты перестали открываться';
+        return t.modeSmartDesc;
       case 'hybrid':
-        return 'Совместная работа Zapret2 + Mihomo с проверкой конфликтов';
+        return t.modeHybridDesc;
       case 'expert':
-        return 'Ручная настройка параметров с проверкой ошибок';
+        return t.modeExpertDesc;
     }
   }
 
   function dnsLabel(mode: DnsMode): string {
     switch (mode) {
       case 'system':
-        return 'Системный';
+        return t.dnsSystem;
       case 'plain':
-        return 'Обычный DNS';
+        return t.dnsPlain;
       case 'doh':
-        return 'DoH (HTTPS)';
+        return t.dnsDoh;
       case 'dot':
-        return 'DoT (TLS)';
+        return t.dnsDot;
     }
   }
 
   function dnsDesc(mode: DnsMode): string {
     switch (mode) {
       case 'system':
-        return 'Использовать стандартный DNS вашей Windows';
+        return 'Use the default Windows DNS resolver';
       case 'plain':
-        return 'Прямой DNS-запрос без шифрования (быстрее, но виден провайдеру)';
+        return 'Standard unencrypted DNS queries';
       case 'doh':
-        return 'Зашифрованный DNS поверх HTTPS — защищает от подмены адресов';
+        return 'Encrypted DNS over HTTPS (DoH)';
       case 'dot':
-        return 'Зашифрованный DNS поверх TLS (порт 853) — защищает от подмены';
+        return 'Encrypted DNS over TLS (port 853)';
     }
   }
 
   function actionLabel(action: RuleAction): string {
     switch (action) {
       case 'zapret2':
-        return 'Обход';
+        return t.actionZapret2;
       case 'mihomo':
-        return 'Прокси';
+        return t.actionMihomo;
       case 'direct':
-        return 'Напрямую';
+        return t.actionDirect;
       case 'block':
-        return 'Блок';
+        return t.actionBlock;
     }
   }
 
   function actionExplain(action: RuleAction): string {
     switch (action) {
       case 'zapret2':
-        return 'Через обход блокировок (Zapret2)';
+        return t.actionZapret2Desc;
       case 'mihomo':
-        return 'Через прокси-движок (Mihomo)';
+        return t.actionMihomoDesc;
       case 'direct':
-        return 'Напрямую без обхода и без прокси';
+        return t.actionDirectDesc;
       case 'block':
-        return 'Полностью блокировать соединение';
+        return t.actionBlockDesc;
     }
   }
 
@@ -332,7 +356,7 @@
     if (!apiToken.trim()) {
       connected = false;
       coreState = 'disconnected';
-      lastError = 'Ожидание подключения к локальному API';
+      lastError = null;
       return;
     }
     try {
@@ -889,7 +913,7 @@
       if (existing.synced && existing.profiles.length > 0) {
         importedProfiles = existing.profiles;
         binaryChecks = existing.binary_checks;
-        if (activeProfileName.startsWith('Нажмите') || activeProfileName.startsWith('Не выбран')) {
+        if (!activeProfileName) {
           activeProfileName = existing.profiles[0].name;
         }
         pushLog('INFO', `Загружены стратегии Flowseal ${existing.release_tag}: ${existing.imported_count} шт.`);
@@ -943,7 +967,7 @@
     try {
       const resp = await makeClient().importProfiles(flowsealDir);
       importedProfiles = resp.profiles;
-      if (resp.profiles.length > 0 && activeProfileName.startsWith('Не выбран')) {
+      if (resp.profiles.length > 0 && !activeProfileName) {
         activeProfileName = resp.profiles[0].name;
       }
       pushLog(
@@ -1512,6 +1536,7 @@
   }
 
   onMount(() => {
+    document.documentElement.lang = lang;
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('keydown', handleKeydown);
     document.addEventListener('pointerdown', handlePointerDown);
@@ -1547,14 +1572,14 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="top" onmousedown={handleTitlebarMouseDown}>
     <div class="brand">
-      <span class="brand-word">nexus<span class="brand-dot">.</span></span>
+      <span class="brand-word">Nexus<span class="brand-dot">.</span></span>
       <span class="version">0.1</span>
     </div>
     <div class="spacer"></div>
     <div class="top-actions">
       <button
-        aria-label={themeLight ? 'Включить тёмную тему' : 'Включить светлую тему'}
-        title={themeLight ? 'Тёмная тема' : 'Светлая тема'}
+        aria-label={themeLight ? t.themeToDark : t.themeToLight}
+        title={themeLight ? t.themeToDark : t.themeToLight}
         class="iconbtn theme-btn"
         type="button"
         onclick={toggleTheme}
@@ -1565,11 +1590,11 @@
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" /></svg>
         {/if}
       </button>
-      <div class="win-group" role="group" aria-label="Управление окном">
-        <button aria-label="Свернуть окно" title="Свернуть" class="iconbtn win-min" type="button" onclick={minimizeWindow}>
+      <div class="win-group" role="group" aria-label="Window controls">
+        <button aria-label={t.windowMin} title={t.windowMin} class="iconbtn win-min" type="button" onclick={minimizeWindow}>
           <svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12" /></svg>
         </button>
-        <button aria-label="Закрыть окно" title="Закрыть" class="iconbtn win-close" type="button" onclick={closeWindow}>
+        <button aria-label={t.windowClose} title={t.windowClose} class="iconbtn win-close" type="button" onclick={closeWindow}>
           <svg class="ico" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
         </button>
       </div>
@@ -1579,14 +1604,14 @@
   <main style={`--slide:${slideDir}`}>
     {#key activeTab}
       {#if activeTab === 'home'}
-        <section class="page active" aria-label="Главная">
+        <section class="page active" aria-label={t.navHome}>
           <div class="hero" class:off={!isRunning}>
             <button
               type="button"
               role="switch"
               aria-checked={isRunning}
               aria-busy={isTransitioning}
-              aria-label="Включить или выключить ядро"
+              aria-label={t.powerAria}
               class="power"
               class:on={isRunning}
               class:busy={isTransitioning}
@@ -1611,10 +1636,10 @@
             </button>
 
             <div aria-live="polite" class="status-title">
-              {formatCoreStateTitle(coreState)}
+              {formatCoreStateTitle(coreState, lang)}
             </div>
             <div class="status-line">
-              <span>{formatCoreStateSub(coreState, lastError)}</span>
+              <span>{formatCoreStateSub(coreState, lastError, lang)}</span>
             </div>
           </div>
 
@@ -1630,8 +1655,8 @@
                 <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3" /></svg>
               </span>
               <div class="spacer">
-                <strong>{coreDownloading ? 'Загружаем ядро…' : 'Скачать ядро nexus-core с GitHub'}</strong>
-                <small>Проверит SHA256 из релиза и запустит nexusd.exe автоматически</small>
+                <strong>{coreDownloading ? t.downloadingCore : t.downloadCoreBanner}</strong>
+                <small>{t.downloadCoreBannerSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
@@ -1648,7 +1673,7 @@
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
 
-          <div class="services" aria-label="Состояние сервисов">
+          <div class="services" aria-label="Service health">
             {#each services as svc (svc.service_id)}
               <button
                 type="button"
@@ -1670,20 +1695,20 @@
                   <span class="svc-state" data-state="healthy">WS :{tgwsStatus.port}</span>
                 {:else}
                   <span class="svc-state" data-state={svc.state}>
-                    {formatServiceState(svc.state)}
+                    {formatServiceState(svc.state, lang)}
                   </span>
                 {/if}
               </button>
             {/each}
           </div>
 
-          <div class="home-foot" role="group" aria-label="Быстрые инструменты">
+          <div class="home-foot" role="group" aria-label="Quick tools">
             <button class="foot-btn" type="button" onclick={() => (activeSheet = 'engines')}>
               <svg class="ico foot-ico" viewBox="0 0 24 24" aria-hidden="true">
                 <rect height="12" rx="2.5" width="12" x="6" y="6" />
                 <path d="M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3" />
               </svg>
-              <span>Движки</span>
+              <span>{t.footEngines}</span>
               <span class="foot-count">{backends.length}</span>
             </button>
             <button
@@ -1697,7 +1722,7 @@
               <svg class="ico foot-ico" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M2 12h4.5l2.5-7 5 14 2.5-7H22" />
               </svg>
-              <span>Диагностика</span>
+              <span>{t.footDoctor}</span>
             </button>
             <button
               class="foot-btn"
@@ -1711,18 +1736,18 @@
                 <rect height="18" rx="3" width="14" x="5" y="3" />
                 <path d="M8.5 8.5h7m-7 4h7m-7 4h4.5" />
               </svg>
-              <span>Логи</span>
+              <span>{t.footLogs}</span>
             </button>
           </div>
         </section>
       {:else if activeTab === 'routing'}
-        <section class="page active rules-page" aria-label="Правила">
+        <section class="page active rules-page" aria-label={t.rulesTitle}>
           <div class="rules-head">
             <div>
-              <h1>Правила</h1>
-              <div class="subtitle">Стратегия обхода, режим и свои исключения</div>
+              <h1>{t.rulesTitle}</h1>
+              <div class="subtitle">{t.rulesSubtitle}</div>
             </div>
-            <span class="rev-pill">№{configSnap?.revision ?? '—'}</span>
+            <span class="rev-pill">#{configSnap?.revision ?? '—'}</span>
           </div>
 
           <button
@@ -1734,21 +1759,21 @@
             }}
           >
             <div class="strategy-top">
-              <span class="strategy-kicker">Активная стратегия</span>
+              <span class="strategy-kicker">{t.activeStrategyKicker}</span>
               <span class="strategy-badge" class:ready={importedProfiles.length > 0}>
                 {importedProfiles.length + customStrategies.length > 0
-                  ? `${importedProfiles.length + customStrategies.length} профилей`
-                  : 'Скачать'}
+                  ? `${importedProfiles.length + customStrategies.length} ${t.profilesCountSuffix}`
+                  : t.downloadLabel}
               </span>
             </div>
             <div class="strategy-row">
-              <div class="strategy-title">{activeProfileName}</div>
+              <div class="strategy-title">{activeProfileName ?? t.defaultProfilePlaceholder}</div>
               <span class="strategy-go" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
               </span>
             </div>
             <div class="strategy-sub">
-              Нажмите, чтобы выбрать стратегию Flowseal 2.0.0 или свою собранную
+              {t.activeStrategyHint}
             </div>
           </button>
 
@@ -1764,8 +1789,8 @@
               <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 3v4M17 5h4" /></svg>
             </span>
             <div class="spacer">
-              <strong>Умный генератор стратегий</strong>
-              <small>Собрать свою стратегию под провайдера или 3 варианта в 1 клик</small>
+              <strong>{t.smartGenTitle}</strong>
+              <small>{t.smartGenSub}</small>
             </div>
             <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -1782,27 +1807,29 @@
               <svg class="ico" viewBox="0 0 24 24"><path d="m3 10 18-7-4 18-5-6-4 3v-6l9-6" /></svg>
             </span>
             <div class="spacer">
-              <strong>TG WS Proxy для Telegram</strong>
+              <strong>{t.tgwsBannerTitle}</strong>
               <small>
                 {tgwsStatus?.running
-                  ? `Работает на ${tgwsStatus.listen_addr} · активных: ${tgwsStatus.connections_active}`
-                  : 'Локальный MTProto → WSS мост на 127.0.0.1 без сторонних серверов'}
+                  ? t.tgwsBannerRunning
+                      .replace('{addr}', tgwsStatus.listen_addr)
+                      .replace('{active}', String(tgwsStatus.connections_active))
+                  : t.tgwsBannerOff}
               </small>
             </div>
             <span class="tag" class:good={tgwsStatus?.running}>
-              {tgwsStatus?.running ? `:${tgwsStatus.port}` : 'Выкл'}
+              {tgwsStatus?.running ? `:${tgwsStatus.port}` : t.offTag}
             </span>
           </button>
 
-          <div class="mode-grid mode-grid-2" role="group" aria-label="Режим работы">
+          <div class="mode-grid mode-grid-2" role="group" aria-label={t.sheetModeChoice}>
             <button
               type="button"
               class="mode-tile"
               class:active={currentMode === 'classic'}
               onclick={() => void selectMode('classic')}
             >
-              <strong>Классика</strong>
-              <span>Один профиль Flowseal</span>
+              <strong>{t.modeClassicShort}</strong>
+              <span>{t.modeClassicShortSub}</span>
             </button>
             <button
               type="button"
@@ -1810,8 +1837,8 @@
               class:active={currentMode === 'smart'}
               onclick={() => void selectMode('smart')}
             >
-              <strong>Умный режим</strong>
-              <span>Автоподбор при сбое</span>
+              <strong>{t.modeSmartShort}</strong>
+              <span>{t.modeSmartShortSub}</span>
             </button>
           </div>
 
@@ -1820,9 +1847,9 @@
               <span class="bento-ico" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><rect height="12" rx="2" width="12" x="6" y="6" /><path d="M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3" /></svg>
               </span>
-              <strong>Движок</strong>
+              <strong>{t.bentoEngine}</strong>
               <small class:ok={backends.some((b) => b.available)}>
-                {backends.some((b) => b.available) ? 'Zapret2 готов' : 'Не загружен'}
+                {backends.some((b) => b.available) ? t.bentoEngineReady : t.bentoEngineMissing}
               </small>
             </button>
 
@@ -1830,7 +1857,7 @@
               <span class="bento-ico" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg>
               </span>
-              <strong>DNS</strong>
+              <strong>{t.bentoDns}</strong>
               <small>{dnsLabel(currentDns)}</small>
             </button>
 
@@ -1845,16 +1872,16 @@
               <span class="bento-ico" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01" /><rect height="12" rx="5" width="20" x="2" y="6" /></svg>
               </span>
-              <strong>Для игр</strong>
-              <small>Прямой путь</small>
+              <strong>{t.bentoGaming}</strong>
+              <small>{t.bentoGamingSub}</small>
             </button>
 
             <button class="bento-tile" type="button" onclick={() => (activeSheet = 'explain')}>
               <span class="bento-ico" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               </span>
-              <strong>Тест сайта</strong>
-              <small>Какое правило?</small>
+              <strong>{t.bentoTestSite}</strong>
+              <small>{t.bentoTestSiteSub}</small>
             </button>
           </div>
 
@@ -1871,23 +1898,22 @@
           >
             <div class="rules-box-head">
               <div>
-                <strong>Свои правила ({currentRules.length})</strong>
-                <small>Применяются сверху вниз · можно кинуть .yaml из Clash Party</small>
+                <strong>{t.customRulesTitle} ({currentRules.length})</strong>
+                <small>{t.customRulesSub}</small>
               </div>
               <div class="rules-head-actions">
                 <button class="yaml-chip" type="button" onclick={openClashImportSheet}>
                   .yaml
                 </button>
                 <button class="add-chip" type="button" onclick={openNewRuleSheet}>
-                  + Добавить
+                  {t.addRuleBtn}
                 </button>
               </div>
             </div>
 
             {#if currentRules.length === 0}
               <div class="rules-empty">
-                Своих правил пока нет. Добавляйте правила как в Clash/Mihomo (<code>DOMAIN-SUFFIX</code>,
-                <code>IP-CIDR</code>, <code>DST-PORT</code>) напрямую поверх Zapret2.
+                {t.rulesEmpty}
               </div>
             {:else}
               <div class="rules-list">
@@ -1895,7 +1921,7 @@
                   <button class="rule-row" type="button" onclick={() => openEditRuleSheet(idx)}>
                     <div class="spacer">
                       <strong>{ruleTargetText(rule)}</strong>
-                      <small>{ruleKindTag(rule)}{rule.port && (rule.domain || rule.ip_cidr) ? ` · порт ${rule.port}` : ''} · {actionExplain(rule.action)}</small>
+                      <small>{ruleKindTag(rule)}{rule.port && (rule.domain || rule.ip_cidr) ? ` · :${rule.port}` : ''} · {actionExplain(rule.action)}</small>
                     </div>
                     <span class="rule-chip" data-action={rule.action}>
                       {actionLabel(rule.action)}
@@ -1906,27 +1932,27 @@
             {/if}
 
             <div class="rules-default">
-              <span>Все остальные сайты</span>
+              <span>{t.rulesDefaultOther}</span>
               <span class="rule-chip" data-action={defaultAction}>{actionLabel(defaultAction)}</span>
             </div>
           </div>
         </section>
       {:else}
-        <section class="page active" aria-label="Параметры">
-          <h1>Параметры</h1>
-          <div class="subtitle">Внешний вид, резервные копии и инструменты</div>
+        <section class="page active" aria-label={t.settingsTitle}>
+          <h1>{t.settingsTitle}</h1>
+          <div class="subtitle">{t.settingsSubtitle}</div>
 
           <div class="group">
             <div class="item">
               <div class="spacer">
-                <strong>Запускать вместе с Windows</strong>
-                <small>Сохраняется в настройках приложения (по умолчанию выкл.)</small>
+                <strong>{t.autoStartTitle}</strong>
+                <small>{t.autoStartSub}</small>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={configSnap?.config.startup.auto_start ?? false}
-                aria-label="Автозапуск"
+                aria-label={t.autoStartTitle}
                 class="switch"
                 class:on={configSnap?.config.startup.auto_start ?? false}
                 onclick={() => void toggleAutoStart()}
@@ -1935,14 +1961,14 @@
 
             <div class="item">
               <div class="spacer">
-                <strong>Светлая тема</strong>
-                <small>Переключает оформление между тёмным и светлым</small>
+                <strong>{t.lightThemeTitle}</strong>
+                <small>{t.lightThemeSub}</small>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={themeLight}
-                aria-label="Светлая тема"
+                aria-label={t.lightThemeTitle}
                 class="switch"
                 class:on={themeLight}
                 onclick={toggleTheme}
@@ -1951,34 +1977,42 @@
 
             <div class="item">
               <div class="spacer">
-                <strong>Уменьшить анимации</strong>
-                <small>Отключает вращение кнопки и плавные переливы</small>
+                <strong>{t.reducedMotionTitle}</strong>
+                <small>{t.reducedMotionSub}</small>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={reducedMotion}
-                aria-label="Уменьшение анимаций"
+                aria-label={t.reducedMotionTitle}
                 class="switch"
                 class:on={reducedMotion}
                 onclick={toggleReducedMotion}
               ></button>
             </div>
+
+            <button class="item" type="button" onclick={() => (activeSheet = 'language')}>
+              <div class="spacer">
+                <strong>{t.languageTitle}</strong>
+                <small>{t.languageSub}</small>
+              </div>
+              <span class="tag good">{languageLabel(lang)}</span>
+            </button>
           </div>
 
-          <div class="section-head"><b>Дополнительно</b></div>
+          <div class="section-head"><b>{t.moreSection}</b></div>
           <div class="group">
             <button class="item" type="button" onclick={() => (activeSheet = 'coreUpdate')}>
               <div class="spacer">
-                <strong>Ядро nexus-core (GitHub)</strong>
+                <strong>{t.coreGithubTitle}</strong>
                 <small>
                   {coreInstalled
-                    ? `Установлено${coreInstalledTag ? ` · ${coreInstalledTag}` : ' · локальный nexusd.exe'}`
-                    : 'Скачать и проверить nexusd.exe по SHA256 с GitHub Releases'}
+                    ? `${t.coreGithubInstalled}${coreInstalledTag ? ` · ${coreInstalledTag}` : ' · nexusd.exe'}`
+                    : t.coreGithubMissing}
                 </small>
               </div>
               <span class="tag" class:good={coreInstalled}>
-                {coreInstalled ? (coreInstalledTag ?? 'OK') : 'Скачать'}
+                {coreInstalled ? (coreInstalledTag ?? 'OK') : t.downloadLabel}
               </span>
             </button>
 
@@ -1991,8 +2025,8 @@
               }}
             >
               <div class="spacer">
-                <strong>Логи приложения и Zapret2</strong>
-                <small>Живой вывод ядра, ошибки запуска и копирование в 1 клик</small>
+                <strong>{t.logsTitle}</strong>
+                <small>{t.logsSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
@@ -2006,32 +2040,32 @@
               }}
             >
               <div class="spacer">
-                <strong>Резервные копии настроек</strong>
-                <small>Сохранение версий конфига и быстрый откат в 1 клик</small>
+                <strong>{t.backupsTitle}</strong>
+                <small>{t.backupsSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
 
             <button class="item" type="button" onclick={() => (activeSheet = 'advanced')}>
               <div class="spacer">
-                <strong>Для продвинутых</strong>
-                <small>Сравнение стратегий, тест правил, память сетей, плагины</small>
+                <strong>{t.advancedTitle}</strong>
+                <small>{t.advancedSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
 
             <button class="item" type="button" onclick={startTour}>
               <div class="spacer">
-                <strong>Короткий гайд по приложению</strong>
-                <small>Показать 4 подсказки о том, как всё работает</small>
+                <strong>{t.guideTitle}</strong>
+                <small>{t.guideSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
 
             <button class="item" type="button" onclick={() => (activeSheet = 'about')}>
               <div class="spacer">
-                <strong>О приложении</strong>
-                <small>Версия 0.1 · Открытый исходный код (GPL-3.0)</small>
+                <strong>{t.aboutTitle}</strong>
+                <small>{t.aboutSub}</small>
               </div>
               <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
@@ -2041,7 +2075,7 @@
     {/key}
   </main>
 
-  <nav aria-label="Основная навигация" class="bottom" style={`--nav-index:${navIndex}`}>
+  <nav aria-label="Main navigation" class="bottom" style={`--nav-index:${navIndex}`}>
     <button
       type="button"
       class="tab"
@@ -2060,7 +2094,7 @@
           </svg>
         {/if}
       </span>
-      <span class="nav-label">Главная</span>
+      <span class="nav-label">{t.navHome}</span>
     </button>
     <button
       type="button"
@@ -2084,7 +2118,7 @@
           </svg>
         {/if}
       </span>
-      <span class="nav-label">Правила</span>
+      <span class="nav-label">{t.navRules}</span>
     </button>
     <button
       type="button"
@@ -2110,7 +2144,7 @@
           </svg>
         {/if}
       </span>
-      <span class="nav-label">Параметры</span>
+      <span class="nav-label">{t.navSettings}</span>
     </button>
   </nav>
 </div>
@@ -2126,36 +2160,37 @@
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-head">
         <h2 id="sheetTitle">
-          {#if activeSheet === 'modeChoice'}Режим работы
-          {:else if activeSheet === 'engines'}Движок обхода
-          {:else if activeSheet === 'doctor'}Диагностика системы
-          {:else if activeSheet === 'dns'}Настройка DNS
-          {:else if activeSheet === 'profiles'}Стратегии Flowseal 2.0.0
-          {:else if activeSheet === 'ruleEditor'}{editingRuleIndex === null ? 'Новое правило' : 'Изменить правило'}
-          {:else if activeSheet === 'serviceDetail'}Проверка: {selectedService?.service_id ?? 'Сервис'}
-          {:else if activeSheet === 'log'}Журнал событий
-          {:else if activeSheet === 'history'}Резервные копии
-          {:else if activeSheet === 'explain'}Тест сайта
-          {:else if activeSheet === 'advanced'}Для продвинутых
-          {:else if activeSheet === 'hybridChecker'}Гибридный режим
-          {:else if activeSheet === 'gamingGuard'}Игровой режим
-          {:else if activeSheet === 'studio'}Сравнение стратегий
-          {:else if activeSheet === 'packetLab'}Тест правил (офлайн)
-          {:else if activeSheet === 'memory'}Память сетей
-          {:else if activeSheet === 'radar'}Анонимная статистика
-          {:else if activeSheet === 'plugins'}Защита плагинов
-          {:else if activeSheet === 'generator'}Умный генератор стратегий
-          {:else if activeSheet === 'tgws'}TG WS Proxy (Telegram)
-          {:else if activeSheet === 'clashImport'}Импорт Clash / Mihomo (.yaml)
-          {:else if activeSheet === 'coreUpdate'}Ядро nexus-core (GitHub)
-          {:else if activeSheet === 'tour'}{TOUR_STEPS[tourStep].title}
-          {:else if activeSheet === 'apiConfig'}Локальное соединение
-          {:else}О приложении{/if}
+          {#if activeSheet === 'modeChoice'}{t.sheetModeChoice}
+          {:else if activeSheet === 'engines'}{t.sheetEngines}
+          {:else if activeSheet === 'doctor'}{t.sheetDoctor}
+          {:else if activeSheet === 'dns'}{t.sheetDns}
+          {:else if activeSheet === 'profiles'}{t.sheetProfiles}
+          {:else if activeSheet === 'ruleEditor'}{editingRuleIndex === null ? t.sheetRuleNew : t.sheetRuleEdit}
+          {:else if activeSheet === 'serviceDetail'}{t.sheetServiceCheck}: {selectedService?.service_id ?? ''}
+          {:else if activeSheet === 'log'}{t.sheetLogs}
+          {:else if activeSheet === 'history'}{t.sheetHistory}
+          {:else if activeSheet === 'explain'}{t.sheetExplain}
+          {:else if activeSheet === 'advanced'}{t.sheetAdvanced}
+          {:else if activeSheet === 'hybridChecker'}{t.sheetHybrid}
+          {:else if activeSheet === 'gamingGuard'}{t.sheetGaming}
+          {:else if activeSheet === 'studio'}{t.sheetStudio}
+          {:else if activeSheet === 'packetLab'}{t.sheetPacketLab}
+          {:else if activeSheet === 'memory'}{t.sheetMemory}
+          {:else if activeSheet === 'radar'}{t.sheetRadar}
+          {:else if activeSheet === 'plugins'}{t.sheetPlugins}
+          {:else if activeSheet === 'generator'}{t.sheetGenerator}
+          {:else if activeSheet === 'tgws'}{t.sheetTgWs}
+          {:else if activeSheet === 'clashImport'}{t.sheetClashImport}
+          {:else if activeSheet === 'coreUpdate'}{t.sheetCoreUpdate}
+          {:else if activeSheet === 'language'}{t.sheetLanguage}
+          {:else if activeSheet === 'tour'}{tourSteps[tourStep].title}
+          {:else if activeSheet === 'apiConfig'}{t.sheetApiConfig}
+          {:else}{t.sheetAbout}{/if}
         </h2>
         <button
           type="button"
           class="iconbtn"
-          aria-label="Закрыть"
+          aria-label={t.close}
           onclick={() => (activeSheet = null)}
         >
           ✕
@@ -2549,26 +2584,20 @@
           </button>
         </div>
       {:else if activeSheet === 'tgws'}
-        <p class="sheet-note">
-          Локальный MTProto-прокси работает только на <code>127.0.0.1</code> внутри Nexus Core, без
-          сторонних серверов и без прав администратора. Соединения Telegram оборачиваются в TLS
-          WebSocket (<code>wss://kws*.web.telegram.org/apiws</code>).
-        </p>
+        <p class="sheet-note">{t.tgwsNote}</p>
         <div class="group">
           <div class="item">
             <div class="spacer">
-              <strong>{tgwsStatus?.running ? 'Прокси запущен' : 'Прокси остановлен'}</strong>
+              <strong>{tgwsStatus?.running ? t.tgwsRunningTitle : t.tgwsStoppedTitle}</strong>
               <small>
-                {tgwsStatus?.running
-                  ? `Адрес: ${tgwsStatus.listen_addr}`
-                  : 'Включите и нажмите «Подключить в Telegram»'}
+                {tgwsStatus?.running ? tgwsStatus.listen_addr : t.tgwsStoppedHint}
               </small>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={tgwsStatus?.running ?? false}
-              aria-label="Включить TG WS Proxy"
+              aria-label={t.sheetTgWs}
               class="switch"
               class:on={tgwsStatus?.running ?? false}
               disabled={tgwsBusy || !connected}
@@ -2577,8 +2606,8 @@
           </div>
           <div class="item">
             <div class="spacer">
-              <strong>TCP fallback при отказе WS</strong>
-              <small>Если дата-центр не ответил по WebSocket, пробовать прямой TCP 443</small>
+              <strong>{t.tgwsFallbackTitle}</strong>
+              <small>{t.tgwsFallbackSub}</small>
             </div>
             <button
               type="button"
@@ -2601,19 +2630,19 @@
         {#if tgwsStatus}
           <div class="tgws-stats">
             <div class="tgws-stat">
-              <small>Подключения</small>
+              <small>{t.tgwsStatConns}</small>
               <strong>{tgwsStatus.connections_active} / {tgwsStatus.connections_total}</strong>
             </div>
             <div class="tgws-stat">
-              <small>WS / TCP fallback</small>
+              <small>{t.tgwsStatWsTcp}</small>
               <strong>{tgwsStatus.connections_ws} / {tgwsStatus.connections_tcp_fallback}</strong>
             </div>
             <div class="tgws-stat">
-              <small>Отправлено</small>
+              <small>{t.tgwsStatUp}</small>
               <strong>{formatBytes(tgwsStatus.bytes_up)}</strong>
             </div>
             <div class="tgws-stat">
-              <small>Получено</small>
+              <small>{t.tgwsStatDown}</small>
               <strong>{formatBytes(tgwsStatus.bytes_down)}</strong>
             </div>
           </div>
@@ -2624,12 +2653,12 @@
             disabled={tgwsBusy || !connected}
             onclick={() => void openTgProxyInTelegram()}
           >
-            {tgwsStatus.running ? 'Подключить в Telegram' : 'Запустить и подключить в Telegram'}
+            {tgwsStatus.running ? t.tgwsConnectBtn : t.tgwsStartConnectBtn}
           </button>
 
           <div class="tour-actions">
             <button type="button" class="pill" onclick={() => void copyTgProxyLink()}>
-              Скопировать tg://
+              {t.tgwsCopyLinkBtn}
             </button>
             <button
               type="button"
@@ -2637,12 +2666,12 @@
               disabled={tgwsBusy}
               onclick={() => void regenerateTgWsSecret()}
             >
-              Новый секрет
+              {t.tgwsNewSecretBtn}
             </button>
           </div>
 
           <label class="field">
-            Локальный порт (1024–65535)
+            {t.tgwsPortLabel}
             <input
               type="number"
               min="1024"
@@ -2657,21 +2686,17 @@
             disabled={tgwsBusy || !connected}
             onclick={() => void applyTgWsSettings()}
           >
-            Применить порт и перезапустить
+            {t.tgwsApplyPortBtn}
           </button>
 
           {#if tgwsStatus.last_error}
             <p class="sheet-note" style="margin-top:10px;color:var(--md-sys-color-error)">
-              Последняя ошибка: {tgwsStatus.last_error}
+              {tgwsStatus.last_error}
             </p>
           {/if}
         {/if}
       {:else if activeSheet === 'clashImport'}
-        <p class="sheet-note">
-          Загрузите или вставьте override-файл <code>.yaml</code> из Clash Party / Mihomo. Домены,
-          IP-CIDR, порты, <code>GEOIP,lan</code>, <code>GEOSITE</code> и <code>MATCH</code>
-          конвертируются в правила Nexus Core с честным отчётом о несовместимых строках.
-        </p>
+        <p class="sheet-note">{t.clashNote}</p>
 
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <label
@@ -2690,12 +2715,12 @@
             style="display:none"
             onchange={handleClashFileInput}
           />
-          <strong>{clashFileName ? `Файл: ${clashFileName}` : 'Перетащите .yaml сюда или нажмите'}</strong>
-          <small>Поддерживаются секции rules:, payload:, dns:, rule-providers:</small>
+          <strong>{clashFileName ? clashFileName : t.clashDropTitle}</strong>
+          <small>{t.clashDropSub}</small>
         </label>
 
         <label class="field">
-          Или вставьте текст YAML напрямую
+          {t.clashPasteLabel}
           <textarea
             rows="6"
             bind:value={clashYamlText}
@@ -2704,7 +2729,7 @@
           ></textarea>
         </label>
 
-        <div class="gen-mode-tabs" role="tablist" aria-label="Куда направлять прокси-группы">
+        <div class="gen-mode-tabs" role="tablist" aria-label="Target backend">
           <button
             type="button"
             class="gen-mode-tab"
@@ -2714,7 +2739,7 @@
               clashReport = null;
             }}
           >
-            Обход (Zapret2)
+            {t.clashTargetZapret}
           </button>
           <button
             type="button"
@@ -2725,18 +2750,18 @@
               clashReport = null;
             }}
           >
-            Прокси (Mihomo)
+            {t.clashTargetMihomo}
           </button>
         </div>
 
-        <div class="gen-mode-tabs" role="tablist" aria-label="Режим объединения">
+        <div class="gen-mode-tabs" role="tablist" aria-label="Import mode">
           <button
             type="button"
             class="gen-mode-tab"
             class:active={clashImportMode === 'replace'}
             onclick={() => (clashImportMode = 'replace')}
           >
-            Заменить текущие
+            {t.clashModeReplace}
           </button>
           <button
             type="button"
@@ -2744,21 +2769,21 @@
             class:active={clashImportMode === 'merge'}
             onclick={() => (clashImportMode = 'merge')}
           >
-            Добавить к текущим
+            {t.clashModeMerge}
           </button>
         </div>
 
         <div class="group" style="margin-bottom:10px">
           <div class="item">
             <div class="spacer">
-              <strong>Применить DNS из YAML</strong>
-              <small>Переключит режим DNS (DoH / DoT), если он указан в файле</small>
+              <strong>{t.clashApplyDnsTitle}</strong>
+              <small>{t.clashApplyDnsSub}</small>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={clashApplyDns}
-              aria-label="Применить DNS из YAML"
+              aria-label={t.clashApplyDnsTitle}
               class="switch"
               class:on={clashApplyDns}
               onclick={() => (clashApplyDns = !clashApplyDns)}
@@ -2772,25 +2797,25 @@
           disabled={clashBusy || !connected}
           onclick={() => void runClashYamlImport(false)}
         >
-          {clashBusy ? 'Разбираем YAML…' : 'Разобрать и проверить'}
+          {clashBusy ? t.clashParsingBtn : t.clashParseBtn}
         </button>
 
         {#if clashReport}
           <div class="tgws-stats">
             <div class="tgws-stat">
-              <small>Конвертировано</small>
+              <small>{t.clashStatConverted}</small>
               <strong>{clashReport.converted_count}</strong>
             </div>
             <div class="tgws-stat">
-              <small>По умолчанию</small>
-              <strong>{clashReport.default_action ? actionLabel(clashReport.default_action) : 'Без изм.'}</strong>
+              <small>{t.clashStatDefault}</small>
+              <strong>{clashReport.default_action ? actionLabel(clashReport.default_action) : '—'}</strong>
             </div>
             <div class="tgws-stat">
               <small>PROCESS-NAME</small>
-              <strong>{clashReport.skipped_process_count > 0 ? `Проп. ${clashReport.skipped_process_count}` : 'OK'}</strong>
+              <strong>{clashReport.skipped_process_count > 0 ? `${clashReport.skipped_process_count}` : 'OK'}</strong>
             </div>
             <div class="tgws-stat">
-              <small>DNS из файла</small>
+              <small>{t.clashStatDns}</small>
               <strong>{clashReport.suggested_dns_mode ? dnsLabel(clashReport.suggested_dns_mode) : '—'}</strong>
             </div>
           </div>
@@ -2812,7 +2837,7 @@
                 </div>
               {/each}
               {#if clashReport.rules.length > 20}
-                <div class="clash-preview-more">… и ещё {clashReport.rules.length - 20} правил</div>
+                <div class="clash-preview-more">… +{clashReport.rules.length - 20}</div>
               {/if}
             </div>
           {/if}
@@ -2823,30 +2848,26 @@
             disabled={clashBusy || clashReport.converted_count === 0}
             onclick={() => void runClashYamlImport(true)}
           >
-            Применить {clashReport.converted_count} правил
+            {t.clashApplyCountBtn.replace('{count}', String(clashReport.converted_count))}
           </button>
         {/if}
       {:else if activeSheet === 'coreUpdate'}
-        <p class="sheet-note">
-          Клиент скачивает официальный бинарник <code>nexusd-windows-x64.exe</code> напрямую из
-          GitHub Releases репозитория ядра, проверяет контрольную сумму по <code>SHA256SUMS.txt</code>
-          (без совпадения SHA256 файл отклоняется) и сразу запускает ядро без перезапуска клиента.
-        </p>
+        <p class="sheet-note">{t.coreUpdateNote}</p>
 
         <div class="group" style="margin-bottom:10px">
           <div class="item">
             <div class="spacer">
-              <strong>Статус ядра</strong>
-              <small>{coreBinaryPath ?? 'Ещё не установлено (%LOCALAPPDATA%\\NexusCore\\bin\\nexusd.exe)'}</small>
+              <strong>{t.coreStatusLabel}</strong>
+              <small>{coreBinaryPath ?? t.coreStatusNotInstalled}</small>
             </div>
             <span class="tag" class:good={coreInstalled}>
-              {coreInstalled ? (coreInstalledTag ?? 'Работает') : 'Нет файла'}
+              {coreInstalled ? (coreInstalledTag ?? 'OK') : t.bentoEngineMissing}
             </span>
           </div>
           {#if coreInstalledSha256}
             <div class="item">
               <div class="spacer">
-                <strong>SHA256 проверен</strong>
+                <strong>{t.coreShaVerified}</strong>
                 <small style="font-family:var(--font-mono);word-break:break-all">{coreInstalledSha256}</small>
               </div>
             </div>
@@ -2854,16 +2875,16 @@
         </div>
 
         <label class="field">
-          Репозиторий ядра на GitHub (owner/repo)
+          {t.coreRepoLabel}
           <input
             type="text"
             bind:value={coreRepoInput}
-            placeholder="your-name/nexus-core"
+            placeholder="Haruxa/nexus-core"
           />
         </label>
 
         <label class="field">
-          Тег релиза (latest или v0.1.0)
+          {t.coreTagLabel}
           <input
             type="text"
             bind:value={coreTagInput}
@@ -2878,11 +2899,29 @@
           onclick={() => void downloadCoreFromGithub()}
         >
           {coreDownloading
-            ? 'Скачиваем и проверяем SHA256…'
+            ? t.coreDownloadingBtn
             : coreInstalled
-              ? 'Обновить ядро с GitHub'
-              : 'Скачать и запустить ядро'}
+              ? t.coreUpdateBtn
+              : t.coreDownloadBtn}
         </button>
+      {:else if activeSheet === 'language'}
+        <div class="group">
+          {#each LANGUAGES as option (option.code)}
+            <button
+              type="button"
+              class="item"
+              onclick={() => setLanguage(option.code)}
+            >
+              <div class="spacer">
+                <strong>{option.nativeName}</strong>
+                <small>{option.englishName}</small>
+              </div>
+              <span class="tag" class:good={lang === option.code}>
+                {lang === option.code ? '✓' : option.code.toUpperCase()}
+              </span>
+            </button>
+          {/each}
+        </div>
       {:else if activeSheet === 'doctor'}
         <p class="sheet-note">
           Быстрая безопасная проверка (ничего не меняет в Windows): проверяет права администратора,
@@ -3796,10 +3835,10 @@
           </div>
         {/if}
       {:else if activeSheet === 'tour'}
-        <p class="tour-body">{TOUR_STEPS[tourStep].body}</p>
-        <p class="tour-hint">{TOUR_STEPS[tourStep].hint}</p>
+        <p class="tour-body">{tourSteps[tourStep].body}</p>
+        <p class="tour-hint">{tourSteps[tourStep].hint}</p>
         <div class="tour-dots" aria-hidden="true">
-          {#each TOUR_STEPS as step, idx (step.id)}
+          {#each tourSteps as step, idx (step.id)}
             <span class="tour-dot" class:active={idx === tourStep}></span>
           {/each}
         </div>
@@ -3810,35 +3849,33 @@
               class="pill"
               onclick={() => (tourStep = clampTourStep(tourStep - 1))}
             >
-              Назад
+              {t.tourBack}
             </button>
           {:else}
             <button type="button" class="pill" onclick={finishTour}>
-              Пропустить
+              {t.close}
             </button>
           {/if}
 
-          {#if tourStep < TOUR_STEPS.length - 1}
+          {#if tourStep < tourSteps.length - 1}
             <button
               type="button"
               class="pill primary"
               onclick={() => (tourStep = clampTourStep(tourStep + 1))}
             >
-              Далее
+              {t.tourNext}
             </button>
           {:else}
             <button type="button" class="pill primary" onclick={finishTour}>
-              Начать работу
+              {t.tourFinish}
             </button>
           {/if}
         </div>
       {:else}
-        <p class="sheet-note">
-          <strong>Nexus Core 0.1</strong> (GPL-3.0 · Rust + Tauri 2) — компактное приложение с
-          открытым исходным кодом для удобного и безопасного управления обходом блокировок Zapret2 /
-          Flowseal 2.0.0 и своими стратегиями. Все настройки и резервные копии хранятся только
-          локально на вашем компьютере.
-        </p>
+        <p class="sheet-note">{t.aboutBody}</p>
+        <button type="button" class="pill primary" onclick={() => (activeSheet = null)}>
+          {t.understood}
+        </button>
       {/if}
     </div>
   </div>

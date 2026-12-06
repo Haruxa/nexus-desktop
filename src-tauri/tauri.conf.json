@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Nexus Core",
+  "productName": "Nexus.",
   "version": "0.1.0-alpha.1",
   "identifier": "org.nexuscore.desktop",
   "build": {
@@ -21,7 +21,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "nexus.",
+        "title": "Nexus.",
         "width": 410,
         "height": 580,
         "resizable": false,

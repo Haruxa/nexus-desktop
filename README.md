@@ -1,32 +1,34 @@
 <div align="center">
 
-# nexus-desktop
+# Nexus. (`nexus-desktop`)
 
-**Компактный десктопный клиент для [nexus-core](https://github.com/Haruxa/nexus-core) в стиле Material 3 Expressive (Svelte 5 + TypeScript + Tauri 2).**
+**Compact Material 3 Expressive desktop client (Svelte 5 + Tauri 2) with multi-language support, frosted chrome, and verified GitHub core auto-download for [`Nexus. Core`](https://github.com/Haruxa/nexus-core).**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00.svg)](package.json)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB.svg)](src-tauri/Cargo.toml)
-[![Core Repo](https://img.shields.io/badge/Core-Haruxa%2Fnexus--core-ff9bc2.svg)](https://github.com/Haruxa/nexus-core)
+[![Tauri 2 + Svelte 5](https://img.shields.io/badge/UI-Tauri%202%20%2B%20Svelte%205-ff9bc2.svg)](package.json)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#build-from-source)
+[![Core Daemon](https://img.shields.io/badge/Core-Haruxa%2Fnexus--core-orange.svg)](https://github.com/Haruxa/nexus-core)
 
 </div>
 
 ---
 
-## Скриншоты интерфейса
+## Interface Preview
 
 <div align="center">
   <table>
     <tr>
       <td align="center">
-        <img src="docs/images/home-dark.png" alt="Nexus Desktop — Главный экран (тёмная тема)" width="300" />
-        <br />
-        <sub><b>Главная (Тёмная тема)</b> — парящие панели с блюром, кнопка питания, быстрая группа действий</sub>
+        <img src="docs/images/home-dark.png" alt="Nexus. Home Screen (Dark)" width="250" /><br />
+        <sub><b>Home</b> · Dark Expressive</sub>
       </td>
       <td align="center">
-        <img src="docs/images/settings-light.png" alt="Nexus Desktop — Параметры (светлая тема)" width="300" />
-        <br />
-        <sub><b>Параметры (Светлая тема)</b> — тональные поверхности M3 Expressive и матовый блюр при прокрутке</sub>
+        <img src="docs/images/rules-dark.png" alt="Nexus. Rules & Strategies (Dark)" width="250" /><br />
+        <sub><b>Rules</b> · Strategies, TG WS &amp; .yaml</sub>
+      </td>
+      <td align="center">
+        <img src="docs/images/settings-light.png" alt="Nexus. Settings & Languages (Light)" width="250" /><br />
+        <sub><b>Settings</b> · Light Mode &amp; Languages</sub>
       </td>
     </tr>
   </table>
@@ -34,78 +36,93 @@
 
 ---
 
-## Возможности клиента
+## Key Features
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🎨 Material 3 Expressive + Frosted Blur</h3>
-      Компактное окно <code>410×580</code> без системной рамки, парящие верхняя шапка и нижняя навигация с <code>backdrop-filter: blur</code>, тональные роли M3, тёмная и светлая темы, симметричные Connected Button Groups и полная поддержка <code>prefers-reduced-motion</code>.
+      <h3>🎨 Material 3 Expressive &amp; 6 Languages</h3>
+      Compact 410×580 frameless window, dark &amp; light tonal surfaces, frosted glass top/bottom bars, smooth symmetric icon shape-morphing, Reduced Motion toggle, and built-in localization: <b>English, Русский, Українська, 简体中文, Español, Deutsch</b>.
     </td>
     <td width="50%" valign="top">
-      <h3>🔄 Sidecar-архитектура и автозагрузка ядра</h3>
-      Клиент полностью отделён от исходников ядра и запускает <code>nexusd.exe</code> из <a href="https://github.com/Haruxa/nexus-core">Haruxa/nexus-core</a> как sidecar. Если ядро ещё не установлено, клиент сам скачает релиз с GitHub, проверит <code>SHA256SUMS.txt</code> (fail-closed) и запустит его без перезапуска окна.
+      <h3>⬇️ Decoupled Core Auto-Download</h3>
+      <code>nexus-desktop</code> ships without an embedded core binary. On first run (or via <b>Settings → Nexus. Core (GitHub)</b>), it fetches <code>nexusd-windows-x64.exe</code> from <a href="https://github.com/Haruxa/nexus-core">Haruxa/nexus-core</a> Releases, verifies its SHA256 against <code>SHA256SUMS.txt</code> (fail-closed), and starts it immediately.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>✈️ Встроенный TG WS Proxy</h3>
-      Управление локальным MTProto → WSS прокси (<code>127.0.0.1:1443</code>) прямо из приложения: живая статистика, выбор порта, TCP fallback, смена секрета, фильтр логов <code>TG WS</code> и подключение Telegram Desktop в 1 клик по <code>tg://proxy</code>.
+      <h3>✈️ One-Click TG WS Proxy</h3>
+      Controls the native Rust MTProto → TLS WebSocket proxy (<code>127.0.0.1:1443</code>) inside <code>nexusd</code>: live connection/traffic counters, secret rotation, TCP fallback toggle, and 1-click <code>tg://proxy</code> launch in Telegram Desktop.
     </td>
     <td width="50%" valign="top">
-      <h3>📄 Импорт <code>.yaml</code> из Clash Party / Mihomo</h3>
-      Перетаскивание (drag-and-drop) или вставка override-файлов <code>.yaml</code> прямо на вкладке «Правила» с предпросмотром, автоопределением DNS (DoH/DoT), честным отчётом о пропущенных <code>PROCESS-NAME</code> / <code>.mrs</code> и откатом через «Резервные копии».
+      <h3>📄 Drag-and-Drop Clash Party <code>.yaml</code></h3>
+      Drop any Clash Party / Mihomo <code>.yaml</code> override file straight onto the Rules list: preview converted domain/IP-CIDR/port/DNS rules, inspect honest warnings for unsupported entries, and apply with 1 click.
     </td>
   </tr>
 </table>
 
 ---
 
-## Что использовано (стек и зависимости)
+## How the Two-Repo Architecture Works
 
-| Слой | Технологии | Назначение |
+**Nexus.** splits the desktop client and the core engine cleanly — just like `clash-party` and `mihomo`:
+
+1. **[Haruxa/nexus-desktop](https://github.com/Haruxa/nexus-desktop)** — lightweight Tauri 2 + Svelte 5 host (`NexusCore.exe`), completely decoupled from the core source tree.
+2. **[Haruxa/nexus-core](https://github.com/Haruxa/nexus-core)** — standalone Rust daemon (`nexusd.exe`), strategy manager, Clash YAML converter, and native TG WS Proxy.
+3. On launch, the client searches for `nexusd.exe` in:
+   - `%LOCALAPPDATA%\NexusCore\bin\nexusd.exe` (downloaded & SHA256-verified from GitHub Releases)
+   - next to `NexusCore.exe` (portable side-by-side mode)
+   - `NEXUS_CORE_BIN` environment override
+4. Every sidecar launch generates a fresh 256-bit per-session `NEXUS_API_TOKEN`, starts `nexusd.exe` on an ephemeral `127.0.0.1` port (`--port 0 --ready-json --exit-on-stdin-eof`), and automatically terminates the daemon when the client exits.
+
+---
+
+## Stack & Upstream Provenance
+
+| Layer | Technology / Source | License |
 |---|---|---|
-| **Frontend UI** | **Svelte 5**, **TypeScript**, **Vite 6**, **Vitest** | Реактивный интерфейс Material 3 Expressive, клиент локального API `/v1` |
-| **Desktop Shell** | **Tauri 2 (Rust)**, WebView2 | Лёгкая нативная оболочка без Electron, управление sidecar-процессом `nexusd.exe` |
-| **Core Downloader** | `reqwest` (native-tls) + `sha2` | Fail-closed загрузка и SHA256-проверка `nexusd-windows-x64.exe` из GitHub Releases |
-| **Ядро** | **[Haruxa/nexus-core](https://github.com/Haruxa/nexus-core)** | Отдельный репозиторий с `nexusd`, Zapret2/Flowseal адаптером, TG WS Proxy и Clash YAML конвертером |
-| **Типографика** | Google Sans Bold (bundled `.woff2`) + Segoe UI Variable | Офлайн-отрисовка кириллицы и латиницы без внешних CDN |
+| **UI** | Svelte 5 + TypeScript + Vite 6 + Vitest | `MIT` |
+| **Desktop Host** | Tauri 2 (`src-tauri`) + Rust + `reqwest` (`rustls-tls`) + `sha2` | `MIT / Apache-2.0` |
+| **Core Daemon** | [Haruxa/nexus-core](https://github.com/Haruxa/nexus-core) (`nexusd.exe`) | `GPL-3.0-only` |
+| **Bypass Strategies & Engines (via core)** | [Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube) · [Zapret2 v1.0.7](https://github.com/bol-van/zapret2) · [WinDivert v2.2.2](https://github.com/basil00/WinDivert) · [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) · [Mihomo v1.19.34](https://github.com/MetaCubeX/mihomo) | `MIT / LGPL-3.0 / GPL-3.0` |
 
 ---
 
-## Правила и гарантии безопасности
+## Project Rules & Security Policy
 
-1. **Строгий loopback и изоляция токена:** при каждом запуске хост генерирует одноразовый 64-hex `NEXUS_API_TOKEN` и передаёт его в `nexusd.exe` исключительно через переменную окружения (не через аргументы командной строки и не в stdout).
-2. **Обязательная проверка SHA256 при скачивании ядра:** загрузчик обращается только по HTTPS к allowlist-доменам GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) и **отклоняет** бинарник при отсутствии или несовпадении SHA256.
-3. **Безопасное открытие `tg://` ссылок:** команда `open_tg_proxy_link` пропускает строго только `tg://proxy?server=127.0.0.1&port=<1024..65535>&secret=dd<32hex>` без вызова shell.
-4. **Честное отображение состояния:** отсутствие ядра или сбой бэкенда всегда показываются явно (без фейкового «зелёного» статуса). Телеметрия отсутствует.
-5. **Чистый репозиторий:** в git не коммитятся `.exe`/`.dll`/`.sys`, токены, логи и дампы трафика.
-
----
-
-## Как клиент находит ядро (`nexusd.exe`)
-
-1. Переменная окружения `NEXUS_CORE_BIN`
-2. Рядом с `NexusCore.exe` (`<папка>\nexusd.exe` или `<папка>\bin\nexusd.exe`)
-3. `%LOCALAPPDATA%\NexusCore\bin\nexusd.exe` (сюда клиент сам докачивает проверенное ядро из `Haruxa/nexus-core`)
-
-Источник по умолчанию задан в [`src-tauri/core-source.json`](src-tauri/core-source.json) (`Haruxa/nexus-core`) и может быть изменён в UI (**Параметры → Ядро nexus-core (GitHub)**).
+1. **Strict SHA256 verification (fail-closed):** No downloaded core binary is ever written or launched unless its hash matches `SHA256SUMS.txt` from the configured GitHub release.
+2. **Allowlisted deep-links:** Only validated `tg://proxy?server=127.0.0.1&port=...&secret=...` URIs may be launched via the OS shell — arbitrary commands and URLs are rejected.
+3. **Zero external binaries in Git:** `nexusd.exe`, `winws2.exe`, `WinDivert64.sys`, and installers are never committed to this repository.
+4. **Offline-first UI:** Bundled fonts, local SQLite snapshots, and zero telemetry by default.
 
 ---
 
-## Локальная сборка
+## Build from Source
 
 ```powershell
+# 1. Install frontend dependencies
 npm ci
+
+# 2. Typecheck, unit tests (incl. 6-language i18n checks), and bundle
 npm run check
 npm test
 npm run build
+
+# 3. Rust host checks & tests
+Set-Location src-tauri
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# 4. Build standalone Windows desktop binary
+Set-Location ..
 npm run tauri -- build --no-bundle
 ```
 
+Core release repository configuration lives in [`src-tauri/core-source.json`](src-tauri/core-source.json) (`Haruxa/nexus-core`).
+
 ---
 
-## Лицензия
+## License
 
-Проект распространяется под лицензией **GNU General Public License v3.0 (`GPL-3.0-only`)**. Полный текст см. в файле [`LICENSE`](LICENSE).
-Эталон дизайна интерфейса: [`DESIGN.md`](DESIGN.md) и [`design/expressive-motion.html`](design/expressive-motion.html).
+**Nexus.** is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [`LICENSE`](LICENSE) for the full text.

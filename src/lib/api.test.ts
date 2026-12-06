@@ -6,7 +6,8 @@ import {
   formatCoreStateTitle,
   formatServiceState,
 } from './presentation';
-import { TOUR_STEPS, clampTourStep } from './tour';
+import { TOUR_STEPS, clampTourStep, getTourSteps } from './tour';
+import { LANGUAGES, TRANSLATIONS, normalizeLocale } from './i18n';
 
 describe('NexusApiClient', () => {
   it('throws BACKEND_UNAVAILABLE when local API is unreachable (no fake connected state)', async () => {
@@ -99,5 +100,20 @@ describe('Expressive Motion truthful presentation rules', () => {
     expect(clampTourStep(-5)).toBe(0);
     expect(clampTourStep(99)).toBe(3);
     expect(clampTourStep(2)).toBe(2);
+  });
+
+  it('provides complete translations and tour steps for all 6 supported languages', () => {
+    expect(LANGUAGES.length).toBe(6);
+    for (const lang of LANGUAGES) {
+      const bundle = TRANSLATIONS[lang.code];
+      expect(bundle.navHome.length).toBeGreaterThan(0);
+      expect(bundle.navRules.length).toBeGreaterThan(0);
+      expect(bundle.navSettings.length).toBeGreaterThan(0);
+      expect(bundle.aboutTitle).toContain('Nexus.');
+      expect(getTourSteps(lang.code).length).toBe(4);
+    }
+    expect(normalizeLocale('ru-RU')).toBe('ru');
+    expect(normalizeLocale('zh-CN')).toBe('zh');
+    expect(normalizeLocale('fr-FR')).toBe('en');
   });
 });
