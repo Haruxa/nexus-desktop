@@ -30,7 +30,7 @@ pub struct CoreSourceConfig {
 impl Default for CoreSourceConfig {
     fn default() -> Self {
         serde_json::from_str(EMBEDDED_CORE_SOURCE).unwrap_or_else(|_| Self {
-            repo: "nexus-core/nexus-core".to_owned(),
+            repo: "Haruxa/nexus-core".to_owned(),
             tag: "latest".to_owned(),
             asset_name: "nexusd-windows-x64.exe".to_owned(),
             checksums_asset: "SHA256SUMS.txt".to_owned(),

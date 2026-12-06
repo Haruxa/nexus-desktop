@@ -129,7 +129,7 @@
   // Decoupled nexus-core sidecar download & update state
   let coreInstalled = $state(false);
   let coreBinaryPath = $state<string | null>(null);
-  let coreRepoInput = $state('nexus-core/nexus-core');
+  let coreRepoInput = $state('Haruxa/nexus-core');
   let coreTagInput = $state('latest');
   let coreInstalledTag = $state<string | null>(null);
   let coreInstalledSha256 = $state<string | null>(null);
