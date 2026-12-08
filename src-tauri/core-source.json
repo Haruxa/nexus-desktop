@@ -1,7 +1,7 @@
 {
   "repo": "Haruxa/nexus-core",
   "tag": "latest",
-  "asset_name": "nexusd-windows-x64.exe",
+  "asset_name": "NexusCore-windows-x64.exe",
   "checksums_asset": "SHA256SUMS.txt",
   "pinned_sha256": null
 }

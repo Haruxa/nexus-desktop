@@ -19,6 +19,7 @@
     type HybridValidationResultDto,
     type ImportedFlowsealProfileDto,
     type LuaValidationDto,
+    type NativeEngineStatusDto,
     type NetworkMemoryRecordDto,
     type PluginPolicyDto,
     type QuicDesyncMethod,
@@ -135,12 +136,98 @@
   let logFilePath = $state<string | null>(null);
   let logFilter = $state<'all' | 'core' | 'zapret2' | 'tgws' | 'err'>('all');
 
+  // Native Rust packet engine selection & live status
+  const ENGINE_STORAGE_KEY = 'nexus.engine.v1';
+  function detectInitialEngine(): 'nexus_engine' | 'zapret2' {
+    try {
+      const saved = localStorage.getItem(ENGINE_STORAGE_KEY);
+      if (saved === 'zapret2' || saved === 'nexus_engine') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'nexus_engine';
+  }
+  let selectedEngine = $state<'nexus_engine' | 'zapret2'>(detectInitialEngine());
+  let nativeEngineStatus = $state<NativeEngineStatusDto | null>(null);
+  let nativeEngineBusy = $state(false);
+
+  function chooseEngine(next: 'nexus_engine' | 'zapret2') {
+    selectedEngine = next;
+    try {
+      localStorage.setItem(ENGINE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+    notify(next === 'nexus_engine' ? 'Nexus. Native (Rust)' : 'Zapret2 (v1.0.7)');
+  }
+
+  async function applyNativePreset(preset: string) {
+    if (!connected || nativeEngineBusy) return;
+    nativeEngineBusy = true;
+    try {
+      nativeEngineStatus = await makeClient().setEngineStrategy(preset);
+      notify(`${nativeEngineStatus.strategy.name} (hot-reload)`);
+    } catch (err) {
+      notify(err instanceof NexusApiError ? err.message : String(err));
+    } finally {
+      nativeEngineBusy = false;
+    }
+  }
+
+  async function syncNativeWinDivert(silent = false) {
+    if (!connected || nativeEngineBusy) return;
+    nativeEngineBusy = true;
+    if (!silent) notify('Downloading official WinDivert 2.2.2 (SHA256)…');
+    try {
+      const resp = await makeClient().syncNativeDriver();
+      nativeEngineStatus = resp.engine;
+      await refreshStatus();
+      if (!silent) notify(`WinDivert ${resp.sync.version} verified (SHA256 OK)`);
+    } catch (err) {
+      if (!silent) notify(err instanceof NexusApiError ? err.message : String(err));
+    } finally {
+      nativeEngineBusy = false;
+    }
+  }
+
   // Native Telegram MTProto-over-WebSocket proxy state
+  const TGWS_AUTO_WITH_CORE_KEY = 'nexus.tgws.autoWithCore.v1';
   let tgwsStatus = $state<TgWsStatusDto | null>(null);
   let tgwsBusy = $state(false);
   let tgwsPortInput = $state('1443');
   let tgwsTcpFallback = $state(true);
+  let tgwsCfProxy = $state(true);
+  let tgwsCfDomainsInput = $state('');
+  let tgwsAutoWithCore = $state(
+    typeof window === 'undefined'
+      ? true
+      : window.localStorage.getItem(TGWS_AUTO_WITH_CORE_KEY) !== '0',
+  );
   let tgwsConfigSynced = $state(false);
+  let tgwsAdvancedOpen = $state(false);
+
+  const doctorSummary = $derived.by(() => {
+    const items = doctorReport?.items ?? [];
+    const total = items.length;
+    const okCount = items.filter((i) => i.severity === 'ok').length;
+    const errCount = items.filter((i) => i.severity === 'error').length;
+    const warnCount = items.filter((i) => i.severity === 'warning').length;
+    const overall: 'ok' | 'warning' | 'error' =
+      errCount > 0 ? 'error' : warnCount > 0 ? 'warning' : 'ok';
+    return { total, okCount, warnCount, errCount, overall };
+  });
+
+  const nativeBackendMeta = $derived(backends.find((b) => b.id === 'nexus_engine') ?? null);
+  const zapretBackendMeta = $derived(backends.find((b) => b.id === 'zapret2') ?? null);
+
+  function toggleTgWsAutoWithCore() {
+    tgwsAutoWithCore = !tgwsAutoWithCore;
+    try {
+      window.localStorage.setItem(TGWS_AUTO_WITH_CORE_KEY, tgwsAutoWithCore ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   // Clash Party / Mihomo .yaml rule converter state
   let clashYamlText = $state('');
@@ -363,10 +450,11 @@
     }
     try {
       const client = makeClient();
-      const [status, cfg, tgws] = await Promise.all([
+      const [status, cfg, tgws, eng] = await Promise.all([
         client.getStatus(),
         client.getConfig(),
         client.getTgWsStatus().catch(() => null),
+        client.getEngineStatus().catch(() => null),
       ]);
       const wasDisconnected = !connected;
       connected = true;
@@ -374,11 +462,16 @@
       lastError = status.last_error;
       backends = status.backends;
       configSnap = cfg;
+      if (eng) {
+        nativeEngineStatus = eng;
+      }
       if (tgws) {
         tgwsStatus = tgws;
         if (!tgwsConfigSynced) {
           tgwsPortInput = String(tgws.port);
           tgwsTcpFallback = tgws.tcp_fallback;
+          tgwsCfProxy = tgws.cf_proxy_enabled;
+          tgwsCfDomainsInput = (tgws.cf_proxy_domains ?? []).join(', ');
           tgwsConfigSynced = true;
         }
       }
@@ -882,6 +975,7 @@
   }
 
   function ruleKindTag(rule: RuleEntryDto): string {
+    if (rule.app) return 'PROCESS-NAME';
     if (rule.domain) return 'DOMAIN-SUFFIX';
     if (rule.ip_cidr) return 'IP-CIDR';
     if (rule.port) return 'DST-PORT';
@@ -889,7 +983,7 @@
   }
 
   function ruleTargetText(rule: RuleEntryDto): string {
-    return rule.domain ?? rule.ip_cidr ?? (rule.port ? `Порт ${rule.port}` : rule.id);
+    return rule.app ?? rule.domain ?? rule.ip_cidr ?? (rule.port ? `:${rule.port}` : rule.id);
   }
 
   async function deleteRule() {
@@ -909,6 +1003,11 @@
 
   async function loadOrAutoSyncFlowseal() {
     if (!connected) return;
+    // Independent Nexus. Native Engine: ensure official WinDivert 2.2.2 driver is present (zero Flowseal needed).
+    if (nativeEngineStatus && !nativeEngineStatus.available) {
+      await syncNativeWinDivert(true);
+    }
+    // Load optional Flowseal 2.0.0 profiles ONLY if already staged on disk (never force-download).
     try {
       const existing = await makeClient().getProfiles();
       flowsealDir = existing.root_dir;
@@ -918,13 +1017,9 @@
         if (!activeProfileName) {
           activeProfileName = existing.profiles[0].name;
         }
-        pushLog('INFO', `Загружены стратегии Flowseal ${existing.release_tag}: ${existing.imported_count} шт.`);
-      } else {
-        // Automatically download & SHA256-verify pinned Flowseal 2.0.0 on first run!
-        await syncFlowsealFromGithub(true);
       }
-    } catch (err) {
-      pushLog('WARN', `Автопроверка Flowseal: ${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      // Optional Flowseal not installed — Nexus. Native Engine runs independently
     }
   }
 
@@ -999,10 +1094,27 @@
         coreState = 'stopping';
         await client.stopCore();
         pushLog('INFO', 'Ядро остановлено');
+        if (tgwsAutoWithCore && tgwsStatus?.running) {
+          try {
+            tgwsStatus = await client.stopTgWs();
+            pushLog('INFO', 'TG WS Proxy остановлен');
+          } catch {
+            // ignore secondary stop error
+          }
+        }
       } else {
         coreState = 'starting';
-        await client.startCore('zapret2');
-        pushLog('INFO', 'Запуск Zapret2 выполнен');
+        await client.startCore(selectedEngine);
+        pushLog('INFO', `Engine started: ${selectedEngine}`);
+        if (tgwsAutoWithCore && !tgwsStatus?.running) {
+          try {
+            tgwsStatus = await client.startTgWs({});
+            pushLog('INFO', `TG WS Proxy запущен на ${tgwsStatus.listen_addr}`);
+          } catch (tgErr) {
+            const tgMsg = tgErr instanceof NexusApiError ? tgErr.message : String(tgErr);
+            pushLog('WARN', `TG WS Proxy не запустился автоматически: ${tgMsg}`);
+          }
+        }
       }
       await refreshStatus();
     } catch (err) {
@@ -1192,14 +1304,25 @@
     return `${(n / (1024 * 1024 * 1024)).toFixed(2)} ${gb}`;
   }
 
-  async function loadTgWsStatus() {
+  function parseTgWsCfDomains(): string[] {
+    return tgwsCfDomainsInput
+      .split(/[\s,;]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+  }
+
+  async function loadTgWsStatus(forceSyncInputs = false) {
     if (!connected) return;
     try {
       const st = await makeClient().getTgWsStatus();
       tgwsStatus = st;
-      tgwsPortInput = String(st.port);
-      tgwsTcpFallback = st.tcp_fallback;
-      tgwsConfigSynced = true;
+      if (!tgwsConfigSynced || forceSyncInputs) {
+        tgwsPortInput = String(st.port);
+        tgwsTcpFallback = st.tcp_fallback;
+        tgwsCfProxy = st.cf_proxy_enabled;
+        tgwsCfDomainsInput = (st.cf_proxy_domains ?? []).join(', ');
+        tgwsConfigSynced = true;
+      }
     } catch {
       // ignore transient poll errors
     }
@@ -1224,8 +1347,12 @@
         tgwsStatus = await makeClient().startTgWs({
           port: parsedPort,
           tcp_fallback: tgwsTcpFallback,
+          cf_proxy_enabled: tgwsCfProxy,
+          cf_proxy_domains: parseTgWsCfDomains(),
         });
         tgwsPortInput = String(tgwsStatus.port);
+        tgwsCfProxy = tgwsStatus.cf_proxy_enabled;
+        tgwsCfDomainsInput = (tgwsStatus.cf_proxy_domains ?? []).join(', ');
         notify(`TG WS Proxy запущен на 127.0.0.1:${tgwsStatus.port}`);
       }
     } catch (err) {
@@ -1247,8 +1374,12 @@
       tgwsStatus = await makeClient().startTgWs({
         port: parsedPort,
         tcp_fallback: tgwsTcpFallback,
+        cf_proxy_enabled: tgwsCfProxy,
+        cf_proxy_domains: parseTgWsCfDomains(),
       });
       tgwsPortInput = String(tgwsStatus.port);
+      tgwsCfProxy = tgwsStatus.cf_proxy_enabled;
+      tgwsCfDomainsInput = (tgwsStatus.cf_proxy_domains ?? []).join(', ');
       notify(`TG WS Proxy применён на порту ${tgwsStatus.port}`);
     } catch (err) {
       notify(err instanceof NexusApiError ? err.message : String(err));
@@ -1351,7 +1482,7 @@
       const resp = await makeClient().importClashYaml({
         yaml: clashYamlText,
         proxy_action: clashProxyAction,
-        include_process_rules: clashProxyAction === 'mihomo',
+        include_process_rules: clashProxyAction === 'mihomo' || selectedEngine === 'nexus_engine',
         mode: clashImportMode,
         apply_dns: clashApplyDns,
         apply,
@@ -1474,7 +1605,7 @@
   async function downloadCoreFromGithub() {
     const invoke = getTauriInvoke();
     if (!invoke) {
-      notify('Автозагрузка ядра работает внутри приложения NexusCore.exe');
+      notify('Автозагрузка ядра работает внутри приложения Nexus.exe');
       return;
     }
     if (coreDownloading) return;
@@ -1757,26 +1888,47 @@
             class="strategy-hero"
             type="button"
             onclick={() => {
-              activeSheet = 'profiles';
-              void loadCustomStrategies();
+              if (selectedEngine === 'nexus_engine') {
+                activeSheet = 'engines';
+              } else {
+                activeSheet = 'profiles';
+                void loadCustomStrategies();
+              }
             }}
           >
             <div class="strategy-top">
-              <span class="strategy-kicker">{t.activeStrategyKicker}</span>
-              <span class="strategy-badge" class:ready={importedProfiles.length > 0}>
-                {importedProfiles.length + customStrategies.length > 0
-                  ? `${importedProfiles.length + customStrategies.length} ${t.profilesCountSuffix}`
-                  : t.downloadLabel}
+              <span class="strategy-kicker">
+                {selectedEngine === 'nexus_engine' ? 'Nexus. Native (Rust)' : t.activeStrategyKicker}
+              </span>
+              <span
+                class="strategy-badge"
+                class:ready={selectedEngine === 'nexus_engine'
+                  ? Boolean(nativeEngineStatus?.available)
+                  : importedProfiles.length > 0}
+              >
+                {selectedEngine === 'nexus_engine'
+                  ? nativeEngineStatus?.available
+                    ? 'Hot-Reload'
+                    : 'WinDivert'
+                  : importedProfiles.length + customStrategies.length > 0
+                    ? `${importedProfiles.length + customStrategies.length} ${t.profilesCountSuffix}`
+                    : t.downloadLabel}
               </span>
             </div>
             <div class="strategy-row">
-              <div class="strategy-title">{activeProfileName ?? t.defaultProfilePlaceholder}</div>
+              <div class="strategy-title">
+                {selectedEngine === 'nexus_engine'
+                  ? (nativeEngineStatus?.strategy.name ?? 'Nexus Native: Balanced')
+                  : (activeProfileName ?? t.defaultProfilePlaceholder)}
+              </div>
               <span class="strategy-go" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
               </span>
             </div>
             <div class="strategy-sub">
-              {t.activeStrategyHint}
+              {selectedEngine === 'nexus_engine'
+                ? '100% Rust DPI engine · PROCESS-NAME · Zero Flowseal / Cygwin required'
+                : t.activeStrategyHint}
             </div>
           </button>
 
@@ -1852,7 +2004,13 @@
               </span>
               <strong>{t.bentoEngine}</strong>
               <small class:ok={backends.some((b) => b.available)}>
-                {backends.some((b) => b.available) ? t.bentoEngineReady : t.bentoEngineMissing}
+                {selectedEngine === 'nexus_engine'
+                  ? nativeEngineStatus?.available
+                    ? 'Rust Native'
+                    : t.bentoEngineMissing
+                  : backends.some((b) => b.id === 'zapret2' && b.available)
+                    ? t.bentoEngineReady
+                    : t.bentoEngineMissing}
               </small>
             </button>
 
@@ -2010,7 +2168,7 @@
                 <strong>{t.coreGithubTitle}</strong>
                 <small>
                   {coreInstalled
-                    ? `${t.coreGithubInstalled}${coreInstalledTag ? ` · ${coreInstalledTag}` : ' · nexusd.exe'}`
+                    ? `${t.coreGithubInstalled}${coreInstalledTag ? ` · ${coreInstalledTag}` : ' · NexusCore.exe'}`
                     : t.coreGithubMissing}
                 </small>
               </div>
@@ -2161,6 +2319,7 @@
     }}
   >
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
       <div class="sheet-head">
         <h2 id="sheetTitle">
           {#if activeSheet === 'modeChoice'}{t.sheetModeChoice}
@@ -2192,11 +2351,13 @@
         </h2>
         <button
           type="button"
-          class="iconbtn"
+          class="sheet-close"
           aria-label={t.close}
           onclick={() => (activeSheet = null)}
         >
-          ✕
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6 18 18M18 6 6 18" />
+          </svg>
         </button>
       </div>
 
@@ -2406,44 +2567,65 @@
           {/if}
         </div>
       {:else if activeSheet === 'serviceDetail'}
-        <p class="sheet-note">
-          {s.serviceStatusLabel} <strong>{formatServiceState(selectedService?.state ?? 'unknown', lang)}</strong>
-        </p>
-        <p class="sheet-note">
-          {selectedService?.evidence ?? s.serviceNotCheckedHint}
-        </p>
+        {@const svcState = selectedService?.state ?? 'unknown'}
+        <div
+          class="m3-hero"
+          class:tone-ok={svcState === 'healthy'}
+          class:tone-warn={svcState === 'degraded'}
+          class:tone-err={svcState === 'unavailable'}
+        >
+          <span class="m3-hero-badge" aria-hidden="true">
+            {#if svcState === 'healthy'}
+              <svg class="ico" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+            {:else if svcState === 'unavailable'}
+              <svg class="ico" viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18" /></svg>
+            {:else}
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" /></svg>
+            {/if}
+          </span>
+          <div class="spacer">
+            <strong class="m3-hero-title">{formatServiceState(svcState, lang)}</strong>
+            <small class="m3-hero-sub">{selectedService?.evidence ?? s.serviceNotCheckedHint}</small>
+          </div>
+        </div>
         <button
           type="button"
-          class="pill primary"
+          class="pill primary m3-btn-ico"
           disabled={probingHealth}
           onclick={() => void runHealthProbe()}
         >
-          {probingHealth ? s.serviceCheckingBtn : s.serviceCheckNowBtn}
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+          <span>{probingHealth ? s.serviceCheckingBtn : s.serviceCheckNowBtn}</span>
         </button>
-        {#if selectedService?.service_id === 'Telegram'}
+        <div class="m3-conn-group" style="margin-top:8px">
+          {#if selectedService?.service_id === 'Telegram'}
+            <button
+              type="button"
+              class="m3-conn-btn"
+              onclick={() => {
+                activeSheet = 'tgws';
+                void loadTgWsStatus();
+              }}
+            >
+              {tgwsStatus?.running
+                ? s.serviceTgWsRunningBtn.replace('{port}', String(tgwsStatus.port))
+                : s.serviceTgWsEnableBtn}
+            </button>
+          {/if}
           <button
             type="button"
-            class="pill"
+            class="m3-conn-btn"
             onclick={() => {
-              activeSheet = 'tgws';
-              void loadTgWsStatus();
+              activeSheet = 'doctor';
+              void executeDoctor();
             }}
           >
-            {tgwsStatus?.running
-              ? s.serviceTgWsRunningBtn.replace('{port}', String(tgwsStatus.port))
-              : s.serviceTgWsEnableBtn}
+            {s.serviceOpenDoctorBtn}
           </button>
-        {/if}
-        <button
-          type="button"
-          class="pill"
-          onclick={() => {
-            activeSheet = 'doctor';
-            void executeDoctor();
-          }}
-        >
-          {s.serviceOpenDoctorBtn}
-        </button>
+        </div>
       {:else if activeSheet === 'log'}
         <p class="sheet-note">
           {s.logNote.replace('{path}', logFilePath ?? 'nexus.log')}
@@ -2515,12 +2697,81 @@
           </div>
         {/if}
       {:else if activeSheet === 'engines'}
-        <p class="sheet-note">{s.enginesNote}</p>
-        {#if backends.length === 0}
-          <p class="sheet-note">{s.enginesEmptyNote}</p>
+        {@const nativeReady = Boolean(nativeEngineStatus?.available ?? nativeBackendMeta?.available)}
+        {@const zapretReady = Boolean(zapretBackendMeta?.available)}
+
+        <div class="eng-cards" role="radiogroup" aria-label={t.sheetEngines}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selectedEngine === 'nexus_engine'}
+            class="eng-card"
+            class:active={selectedEngine === 'nexus_engine'}
+            onclick={() => chooseEngine('nexus_engine')}
+          >
+            <div class="eng-card-top">
+              <span class="eng-ico" aria-hidden="true">
+                <svg class="ico" viewBox="0 0 24 24">
+                  <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+                </svg>
+              </span>
+              <span class="eng-pill" class:ok={nativeReady}>
+                {nativeReady ? s.verified : t.bentoEngineMissing}
+              </span>
+            </div>
+            <strong>NexusEngine</strong>
+            <small>Rust · Hot-Reload · Apps</small>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selectedEngine === 'zapret2'}
+            class="eng-card"
+            class:active={selectedEngine === 'zapret2'}
+            onclick={() => chooseEngine('zapret2')}
+          >
+            <div class="eng-card-top">
+              <span class="eng-ico" aria-hidden="true">
+                <svg class="ico" viewBox="0 0 24 24">
+                  <path d="M12 3 3 7.5 12 12l9-4.5L12 3Z" />
+                  <path d="m3 12 9 4.5 9-4.5" />
+                  <path d="m3 16.5 9 4.5 9-4.5" />
+                </svg>
+              </span>
+              <span class="eng-pill" class:ok={zapretReady}>
+                {zapretReady ? (zapretBackendMeta?.version ?? s.verified) : 'Optional'}
+              </span>
+            </div>
+            <strong>Zapret2</strong>
+            <small>Flowseal 2.0.0 · winws2</small>
+          </button>
+        </div>
+
+        {#if selectedEngine === 'nexus_engine' && nativeEngineStatus && !nativeEngineStatus.available}
+          <div class="m3-callout warn">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+              <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <div class="spacer">
+              <strong>WinDivert 2.2.2</strong>
+              <small>SHA256 · basil00/WinDivert</small>
+            </div>
+            <button
+              type="button"
+              class="m3-mini-cta"
+              disabled={nativeEngineBusy}
+              onclick={() => void syncNativeWinDivert(false)}
+            >
+              {nativeEngineBusy ? '…' : t.downloadLabel}
+            </button>
+          </div>
+        {:else if selectedEngine === 'zapret2' && !zapretReady}
           <button
             type="button"
             class="pill primary"
+            style="margin-top:0;margin-bottom:10px"
             onclick={() => {
               activeSheet = 'profiles';
               void syncFlowsealFromGithub(false);
@@ -2528,66 +2779,239 @@
           >
             {s.enginesDownloadBtn}
           </button>
-        {:else}
-          <div class="group">
-            {#each backends as b (b.id)}
-              <div class="item">
-                <div class="spacer">
-                  <strong>{b.id === 'zapret2' ? 'Zapret2 (winws2.exe)' : b.id}</strong>
-                  <small>{b.version ?? s.enginesVersionUnknown} · {s.enginesShaChecked}</small>
-                </div>
-                <span class="tag" class:good={b.available}>
-                  {b.trust === 'VERIFIED' ? s.verified : b.trust}
-                </span>
-              </div>
-            {/each}
+        {/if}
+
+        {#if selectedEngine === 'nexus_engine' && nativeEngineStatus}
+          <div class="m3-metrics">
+            <div class="m3-metric">
+              <strong>{nativeEngineStatus.stats.packets_total}</strong>
+              <small>{t.enginesStatPackets}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>{nativeEngineStatus.stats.packets_desynced}</strong>
+              <small>{t.enginesStatDesync}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>{nativeEngineStatus.stats.app_rule_hits}</strong>
+              <small>{t.enginesStatApps}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>{nativeEngineStatus.stats.active_flows}</strong>
+              <small>{t.enginesStatFlows}</small>
+            </div>
+          </div>
+
+          <div class="section-head"><b>{t.enginesPresetTitle}</b></div>
+          <div class="eng-presets" role="group" aria-label={t.enginesPresetTitle}>
+            <button
+              type="button"
+              class="eng-preset"
+              class:active={nativeEngineStatus.strategy.tls_method === 'multidisorder'}
+              disabled={nativeEngineBusy}
+              onclick={() => void applyNativePreset('balanced')}
+            >
+              <strong>{s.genPresetBalanced}</strong>
+              <small>Multidisorder · QUIC drop</small>
+            </button>
+            <button
+              type="button"
+              class="eng-preset"
+              class:active={nativeEngineStatus.strategy.tls_method === 'fake_seq_multisplit'}
+              disabled={nativeEngineBusy}
+              onclick={() => void applyNativePreset('aggressive_tspu')}
+            >
+              <strong>{s.genPresetTspu}</strong>
+              <small>FakeSeq + SeqOvl</small>
+            </button>
+            <button
+              type="button"
+              class="eng-preset"
+              class:active={nativeEngineStatus.strategy.tls_method === 'host_fake_split'}
+              disabled={nativeEngineBusy}
+              onclick={() => void applyNativePreset('sni_shield')}
+            >
+              <strong>{s.genPresetSni}</strong>
+              <small>HostFake + SNI split</small>
+            </button>
+            <button
+              type="button"
+              class="eng-preset"
+              class:active={nativeEngineStatus.strategy.tls_method === 'multisplit'}
+              disabled={nativeEngineBusy}
+              onclick={() => void applyNativePreset('low_latency')}
+            >
+              <strong>{s.genPresetPing}</strong>
+              <small>Fast Multisplit</small>
+            </button>
+          </div>
+        {:else if selectedEngine === 'zapret2'}
+          <div class="m3-info-strip">
+            <div class="spacer">
+              <strong>Zapret2 · {zapretBackendMeta?.version ?? 'v1.0.7'}</strong>
+              <small>{activeProfileName ?? 'Flowseal 2.0.0'} · {s.enginesShaChecked}</small>
+            </div>
+            <button
+              type="button"
+              class="tag good"
+              onclick={() => (activeSheet = 'profiles')}
+            >
+              {s.select}
+            </button>
           </div>
         {/if}
+
         <div class="section-head"><b>{s.enginesTgWsSection}</b></div>
-        <div class="group">
+        <button
+          type="button"
+          class="m3-feature-row"
+          onclick={() => {
+            activeSheet = 'tgws';
+            void loadTgWsStatus();
+          }}
+        >
+          <span class="m3-feature-ico" class:on={tgwsStatus?.running} aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24">
+              <path d="M21 5 2.5 12.2l6.3 2.1L18 8.2l-6.7 7.3-.3 4.5 3.2-3 4.3 2.8L21 5Z" />
+            </svg>
+          </span>
+          <div class="spacer">
+            <strong>TG WS + CF-Proxy</strong>
+            <small>
+              {tgwsStatus?.running
+                ? s.enginesTgWsListening.replace('{addr}', tgwsStatus.listen_addr)
+                : s.enginesTgWsIdle}
+            </small>
+          </div>
+          <span class="tag" class:good={tgwsStatus?.running}>
+            {tgwsStatus?.running ? `:${tgwsStatus.port}` : t.offTag}
+          </span>
+        </button>
+      {:else if activeSheet === 'tgws'}
+        {@const tgOn = Boolean(tgwsStatus?.running)}
+        <div class="m3-hero" class:tone-ok={tgOn}>
+          <span class="m3-hero-badge" class:morph={tgOn} aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24">
+              <path d="M21 5 2.5 12.2l6.3 2.1L18 8.2l-6.7 7.3-.3 4.5 3.2-3 4.3 2.8L21 5Z" />
+            </svg>
+          </span>
+          <div class="spacer">
+            <strong class="m3-hero-title">
+              {tgOn ? t.tgwsRunningTitle : t.tgwsStoppedTitle}
+            </strong>
+            <small class="m3-hero-sub mono">
+              {tgOn
+                ? `${tgwsStatus?.listen_addr ?? '127.0.0.1:1443'}${tgwsCfProxy ? ' · CF-Proxy' : ''}`
+                : t.tgwsStoppedHint}
+            </small>
+          </div>
           <button
             type="button"
-            class="item"
-            onclick={() => {
-              activeSheet = 'tgws';
-              void loadTgWsStatus();
-            }}
-          >
-            <div class="spacer">
-              <strong>TG WS Proxy (MTProto → WSS)</strong>
-              <small>
-                {tgwsStatus?.running
-                  ? s.enginesTgWsListening.replace('{addr}', tgwsStatus.listen_addr)
-                  : s.enginesTgWsIdle}
-              </small>
-            </div>
-            <span class="tag" class:good={tgwsStatus?.running}>
-              {tgwsStatus?.running ? `:${tgwsStatus.port}` : t.offTag}
-            </span>
-          </button>
+            role="switch"
+            aria-checked={tgOn}
+            aria-label={t.sheetTgWs}
+            class="switch"
+            class:on={tgOn}
+            disabled={tgwsBusy || !connected}
+            onclick={() => void toggleTgWs()}
+          ></button>
         </div>
-      {:else if activeSheet === 'tgws'}
-        <p class="sheet-note">{t.tgwsNote}</p>
-        <div class="group">
-          <div class="item">
+
+        {#if tgwsStatus}
+          <button
+            type="button"
+            class="pill primary m3-btn-ico"
+            style="margin-top:0"
+            disabled={tgwsBusy || !connected}
+            onclick={() => void openTgProxyInTelegram()}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 5 2.5 12.2l6.3 2.1L18 8.2l-6.7 7.3-.3 4.5 3.2-3 4.3 2.8L21 5Z" />
+            </svg>
+            <span>{tgwsStatus.running ? t.tgwsConnectBtn : t.tgwsStartConnectBtn}</span>
+          </button>
+
+          <div class="m3-conn-group">
+            <button type="button" class="m3-conn-btn" onclick={() => void copyTgProxyLink()}>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span>{t.tgwsCopyLinkBtn}</span>
+            </button>
+            <button
+              type="button"
+              class="m3-conn-btn"
+              disabled={tgwsBusy}
+              onclick={() => void regenerateTgWsSecret()}
+            >
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+              <span>{t.tgwsNewSecretBtn}</span>
+            </button>
+          </div>
+
+          <div class="m3-metrics">
+            <div class="m3-metric">
+              <strong>{tgwsStatus.connections_active}/{tgwsStatus.connections_total}</strong>
+              <small>{t.tgwsStatConns}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>
+                {tgwsStatus.connections_ws}/{tgwsStatus.connections_cf}/{tgwsStatus.connections_tcp_fallback}
+              </strong>
+              <small>{t.tgwsStatWsTcp}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>{formatBytes(tgwsStatus.bytes_up)}</strong>
+              <small>{t.tgwsStatUp}</small>
+            </div>
+            <div class="m3-metric">
+              <strong>{formatBytes(tgwsStatus.bytes_down)}</strong>
+              <small>{t.tgwsStatDown}</small>
+            </div>
+          </div>
+        {/if}
+
+        <div class="m3-list">
+          <div class="m3-list-row">
             <div class="spacer">
-              <strong>{tgwsStatus?.running ? t.tgwsRunningTitle : t.tgwsStoppedTitle}</strong>
-              <small>
-                {tgwsStatus?.running ? tgwsStatus.listen_addr : t.tgwsStoppedHint}
-              </small>
+              <strong>{t.tgwsAutoStartTitle}</strong>
+              <small>{t.tgwsAutoStartSub}</small>
             </div>
             <button
               type="button"
               role="switch"
-              aria-checked={tgwsStatus?.running ?? false}
-              aria-label={t.sheetTgWs}
+              aria-checked={tgwsAutoWithCore}
+              aria-label={t.tgwsAutoStartTitle}
               class="switch"
-              class:on={tgwsStatus?.running ?? false}
-              disabled={tgwsBusy || !connected}
-              onclick={() => void toggleTgWs()}
+              class:on={tgwsAutoWithCore}
+              onclick={toggleTgWsAutoWithCore}
             ></button>
           </div>
-          <div class="item">
+          <div class="m3-list-row">
+            <div class="spacer">
+              <strong>{t.tgwsCfTitle}</strong>
+              <small>{t.tgwsCfSub}</small>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={tgwsCfProxy}
+              aria-label={t.tgwsCfTitle}
+              class="switch"
+              class:on={tgwsCfProxy}
+              disabled={tgwsBusy}
+              onclick={() => {
+                tgwsCfProxy = !tgwsCfProxy;
+                if (tgwsStatus?.running) {
+                  void applyTgWsSettings();
+                }
+              }}
+            ></button>
+          </div>
+          <div class="m3-list-row">
             <div class="spacer">
               <strong>{t.tgwsFallbackTitle}</strong>
               <small>{t.tgwsFallbackSub}</small>
@@ -2611,71 +3035,71 @@
         </div>
 
         {#if tgwsStatus}
-          <div class="tgws-stats">
-            <div class="tgws-stat">
-              <small>{t.tgwsStatConns}</small>
-              <strong>{tgwsStatus.connections_active} / {tgwsStatus.connections_total}</strong>
-            </div>
-            <div class="tgws-stat">
-              <small>{t.tgwsStatWsTcp}</small>
-              <strong>{tgwsStatus.connections_ws} / {tgwsStatus.connections_tcp_fallback}</strong>
-            </div>
-            <div class="tgws-stat">
-              <small>{t.tgwsStatUp}</small>
-              <strong>{formatBytes(tgwsStatus.bytes_up)}</strong>
-            </div>
-            <div class="tgws-stat">
-              <small>{t.tgwsStatDown}</small>
-              <strong>{formatBytes(tgwsStatus.bytes_down)}</strong>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="pill primary"
-            disabled={tgwsBusy || !connected}
-            onclick={() => void openTgProxyInTelegram()}
-          >
-            {tgwsStatus.running ? t.tgwsConnectBtn : t.tgwsStartConnectBtn}
-          </button>
-
-          <div class="tour-actions">
-            <button type="button" class="pill" onclick={() => void copyTgProxyLink()}>
-              {t.tgwsCopyLinkBtn}
-            </button>
+          <div class="m3-drawer">
             <button
               type="button"
-              class="pill"
-              disabled={tgwsBusy}
-              onclick={() => void regenerateTgWsSecret()}
+              class="m3-drawer-head"
+              aria-expanded={tgwsAdvancedOpen}
+              onclick={() => (tgwsAdvancedOpen = !tgwsAdvancedOpen)}
             >
-              {t.tgwsNewSecretBtn}
+              <span>{t.tgwsAdvancedTitle}</span>
+              <svg
+                class="ico m3-chev"
+                class:open={tgwsAdvancedOpen}
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
             </button>
+            {#if tgwsAdvancedOpen}
+              <div class="m3-drawer-body">
+                <label class="field" style="margin-top:0">
+                  {t.tgwsPortLabel}
+                  <input
+                    type="number"
+                    min="1024"
+                    max="65535"
+                    bind:value={tgwsPortInput}
+                    placeholder="1443"
+                  />
+                </label>
+                {#if tgwsCfProxy}
+                  <label class="field">
+                    {t.tgwsCfDomainsLabel}
+                    <input
+                      type="text"
+                      bind:value={tgwsCfDomainsInput}
+                      placeholder={t.tgwsCfDomainsPlaceholder}
+                    />
+                  </label>
+                {/if}
+                <button
+                  type="button"
+                  class="pill"
+                  style="margin-top:4px"
+                  disabled={tgwsBusy || !connected}
+                  onclick={() => void applyTgWsSettings()}
+                >
+                  {t.tgwsApplyPortBtn}
+                </button>
+              </div>
+            {/if}
           </div>
 
-          <label class="field">
-            {t.tgwsPortLabel}
-            <input
-              type="number"
-              min="1024"
-              max="65535"
-              bind:value={tgwsPortInput}
-              placeholder="1443"
-            />
-          </label>
-          <button
-            type="button"
-            class="pill"
-            disabled={tgwsBusy || !connected}
-            onclick={() => void applyTgWsSettings()}
-          >
-            {t.tgwsApplyPortBtn}
-          </button>
-
           {#if tgwsStatus.last_error}
-            <p class="sheet-note" style="margin-top:10px;color:var(--md-sys-color-error)">
-              {tgwsStatus.last_error}
-            </p>
+            <div class="m3-callout err" role="alert">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 8v5M12 16h.01" />
+              </svg>
+              <div class="spacer">
+                <small>{tgwsStatus.last_error}</small>
+                {#if !tgwsStatus.cf_proxy_enabled && tgwsStatus.last_error.includes('TCP connect timeout')}
+                  <small style="margin-top:4px;opacity:0.9">{t.tgwsCfSub}</small>
+                {/if}
+              </div>
+            </div>
           {/if}
         {/if}
       {:else if activeSheet === 'clashImport'}
@@ -2906,33 +3330,116 @@
           {/each}
         </div>
       {:else if activeSheet === 'doctor'}
-        <p class="sheet-note">{s.doctorNote}</p>
         {#if doctorLoading}
-          <p class="sheet-note">{s.doctorChecking}</p>
+          <div class="m3-hero">
+            <span class="m3-hero-badge" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24">
+                <path d="M22 12h-4l-3 7-6-14-3 7H2" />
+              </svg>
+            </span>
+            <div class="spacer">
+              <strong class="m3-hero-title">{s.doctorChecking}</strong>
+              <small class="m3-hero-sub">{s.doctorNote}</small>
+            </div>
+          </div>
+          <div class="m3-progress" role="progressbar" aria-label={s.doctorChecking}>
+            <div class="m3-progress-bar"></div>
+          </div>
         {:else if doctorReport}
-          <p class="sheet-note">
-            {s.doctorPrivLabel}
-            <strong>
-              {doctorReport.privilege_status === 'elevated'
-                ? s.doctorPrivElevated
-                : doctorReport.privilege_status === 'standard_user'
-                  ? s.doctorPrivStandard
-                  : s.doctorPrivUnknown}
-            </strong>
-          </p>
-          <div class="group">
+          <div
+            class="m3-hero"
+            class:tone-ok={doctorSummary.overall === 'ok'}
+            class:tone-warn={doctorSummary.overall === 'warning'}
+            class:tone-err={doctorSummary.overall === 'error'}
+          >
+            <span class="m3-hero-badge morph" aria-hidden="true">
+              {#if doctorSummary.overall === 'ok'}
+                <svg class="ico" viewBox="0 0 24 24">
+                  <path d="M12 3 4 6v6c0 5 3.4 8.5 8 9.8 4.6-1.3 8-4.8 8-9.8V6l-8-3Z" />
+                  <path d="m8.8 12.2 2.2 2.2 4.4-4.4" />
+                </svg>
+              {:else if doctorSummary.overall === 'warning'}
+                <svg class="ico" viewBox="0 0 24 24">
+                  <path d="M12 3 2.5 20h19L12 3Z" />
+                  <path d="M12 10v4M12 17h.01" />
+                </svg>
+              {:else}
+                <svg class="ico" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v5M12 16h.01" />
+                </svg>
+              {/if}
+            </span>
+            <div class="spacer">
+              <strong class="m3-hero-title">
+                {doctorSummary.overall === 'ok'
+                  ? t.doctorSummaryOk
+                  : doctorSummary.overall === 'warning'
+                    ? t.doctorSummaryWarn
+                    : t.doctorSummaryErr}
+              </strong>
+              <div class="doc-meta-pills">
+                <span class="doc-chip">
+                  {doctorSummary.okCount}/{doctorSummary.total} OK
+                </span>
+                <span class="doc-chip">
+                  {doctorReport.privilege_status === 'elevated'
+                    ? s.doctorPrivElevated
+                    : doctorReport.privilege_status === 'standard_user'
+                      ? s.doctorPrivStandard
+                      : s.doctorPrivUnknown}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="m3-rerun-btn"
+              aria-label={t.doctorRerunAria}
+              title={t.doctorRerunAria}
+              onclick={() => void executeDoctor()}
+            >
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="m3-list doc-list">
             {#each doctorReport.items as item (item.id)}
-              <div class="item">
+              <div class="m3-list-row doc-row" data-sev={item.severity}>
+                <span class="doc-sev-ico" data-sev={item.severity} aria-hidden="true">
+                  {#if item.severity === 'ok'}
+                    <svg class="ico" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                  {:else if item.severity === 'warning'}
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M12 8v5M12 16h.01" /></svg>
+                  {:else if item.severity === 'error'}
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M7 7 17 17M17 7 7 17" /></svg>
+                  {:else}
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01" /></svg>
+                  {/if}
+                </span>
                 <div class="spacer">
                   <strong>{item.summary}</strong>
-                  <small>{item.evidence}</small>
+                  <small class="doc-evidence">{item.evidence}</small>
                 </div>
-                <span class="tag" class:good={item.severity === 'ok'}>{item.severity}</span>
+                <span class="doc-sev-tag" data-sev={item.severity}>
+                  {item.severity === 'ok'
+                    ? 'OK'
+                    : item.severity === 'warning'
+                      ? 'WARN'
+                      : item.severity === 'error'
+                        ? 'ERR'
+                        : '—'}
+                </span>
               </div>
             {/each}
           </div>
         {:else}
           <p class="sheet-note">{s.doctorEmpty}</p>
+          <button type="button" class="pill primary" onclick={() => void executeDoctor()}>
+            {t.doctorRerunAria}
+          </button>
         {/if}
       {:else if activeSheet === 'history'}
         <p class="sheet-note">{s.historyNote}</p>
@@ -5762,5 +6269,774 @@
     font-size: 11px;
     color: var(--md-sys-color-on-surface-variant);
     padding-top: 4px;
+  }
+
+  /* =========================================================================
+   * Material 3 Expressive Sheet Components (Engines · Doctor · Telegram · Service)
+   * Pure semantic tokens, tonal containment, shape contrast, non-color state icons
+   * ========================================================================= */
+
+  .sheet-grabber {
+    width: 34px;
+    height: 4px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-outline-variant);
+    margin: -8px auto 12px;
+    opacity: 0.85;
+  }
+
+  .sheet-close {
+    width: 34px;
+    height: 34px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+    transition:
+      background-color 160ms var(--md-sys-motion-effects-fast),
+      color 160ms var(--md-sys-motion-effects-fast),
+      border-radius 220ms var(--md-sys-motion-spatial-fast),
+      transform 220ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .sheet-close .ico {
+    width: 16px;
+    height: 16px;
+  }
+
+  .sheet-close:hover {
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .sheet-close:active {
+    border-radius: 10px;
+    transform: scale(0.92);
+  }
+
+  /* Expressive Hero Status Card */
+  .m3-hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    margin-bottom: 12px;
+    border-radius: 22px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    transition:
+      background-color 240ms var(--md-sys-motion-effects-default),
+      border-color 240ms var(--md-sys-motion-effects-default);
+  }
+
+  .m3-hero.tone-ok {
+    background: color-mix(in srgb, var(--md-sys-color-success-container) 54%, var(--md-sys-color-surface-container));
+    border-color: color-mix(in srgb, var(--md-sys-color-success) 38%, var(--md-sys-color-outline-variant));
+  }
+
+  .m3-hero.tone-warn {
+    background: color-mix(in srgb, var(--md-sys-color-warning) 14%, var(--md-sys-color-surface-container));
+    border-color: color-mix(in srgb, var(--md-sys-color-warning) 40%, var(--md-sys-color-outline-variant));
+  }
+
+  .m3-hero.tone-err {
+    background: color-mix(in srgb, var(--md-sys-color-error-container) 56%, var(--md-sys-color-surface-container));
+    border-color: color-mix(in srgb, var(--md-sys-color-error) 42%, var(--md-sys-color-outline-variant));
+  }
+
+  .m3-hero-badge {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    transition:
+      border-radius 320ms var(--md-sys-motion-spatial-default),
+      background-color 220ms var(--md-sys-motion-effects-default);
+  }
+
+  .m3-hero-badge.morph {
+    border-radius: var(--md-sys-shape-corner-full);
+  }
+
+  .m3-hero.tone-ok .m3-hero-badge {
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .m3-hero.tone-warn .m3-hero-badge {
+    background: color-mix(in srgb, var(--md-sys-color-warning) 24%, var(--md-sys-color-surface));
+    color: var(--md-sys-color-warning);
+  }
+
+  .m3-hero.tone-err .m3-hero-badge {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+  }
+
+  .m3-hero-title {
+    display: block;
+    font-family: var(--font-expressive);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .m3-hero-sub {
+    display: block;
+    margin-top: 3px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--md-sys-color-on-surface-variant);
+    word-break: break-word;
+  }
+
+  .m3-hero-sub.mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Icon-enhanced Filled Button & Connected Button Group */
+  .m3-btn-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .m3-btn-ico .ico {
+    width: 16px;
+    height: 16px;
+  }
+
+  .m3-conn-group {
+    display: flex;
+    gap: 3px;
+    margin-top: 6px;
+  }
+
+  .m3-conn-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 38px;
+    padding: 8px 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--font-expressive);
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 6px;
+    transition:
+      background-color 160ms var(--md-sys-motion-effects-fast),
+      color 160ms var(--md-sys-motion-effects-fast),
+      border-radius 220ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .m3-conn-btn .ico {
+    width: 15px;
+    height: 15px;
+  }
+
+  .m3-conn-btn:first-child {
+    border-top-left-radius: 18px;
+    border-bottom-left-radius: 18px;
+  }
+
+  .m3-conn-btn:last-child {
+    border-top-right-radius: 18px;
+    border-bottom-right-radius: 18px;
+  }
+
+  .m3-conn-btn:hover:not(:disabled) {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .m3-conn-btn:active:not(:disabled) {
+    border-radius: 10px;
+  }
+
+  /* Unified 4-Metric Telemetry Strip (no nested cards) */
+  .m3-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 12px 0;
+    border-radius: 18px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    overflow: hidden;
+  }
+
+  .m3-metric {
+    padding: 10px 6px;
+    text-align: center;
+    position: relative;
+  }
+
+  .m3-metric + .m3-metric::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 18%;
+    bottom: 18%;
+    width: 1px;
+    background: var(--md-sys-color-outline-variant);
+    opacity: 0.65;
+  }
+
+  .m3-metric strong {
+    display: block;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .m3-metric small {
+    display: block;
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--md-sys-color-on-surface-variant);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Calm Expressive Grouped List (M3 containment without card-per-row) */
+  .m3-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 20px;
+    overflow: hidden;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container-lowest);
+  }
+
+  .m3-list-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    background: var(--md-sys-color-surface-container);
+    transition: background-color 160ms var(--md-sys-motion-effects-fast);
+  }
+
+  .m3-list-row:hover {
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .m3-list-row strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--md-sys-color-on-surface);
+    line-height: 1.25;
+  }
+
+  .m3-list-row small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--md-sys-color-on-surface-variant);
+    line-height: 1.35;
+  }
+
+  /* Progressive-disclosure Accordion Drawer */
+  .m3-drawer {
+    margin-top: 10px;
+    border-radius: 18px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    overflow: hidden;
+  }
+
+  .m3-drawer-head {
+    width: 100%;
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-expressive);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .m3-drawer-head:hover {
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .m3-chev {
+    width: 16px;
+    height: 16px;
+    color: var(--md-sys-color-on-surface-variant);
+    transition: transform 240ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .m3-chev.open {
+    transform: rotate(180deg);
+  }
+
+  .m3-drawer-body {
+    padding: 2px 14px 14px;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  /* Semantic Callout Banner (driver download / error feedback) */
+  .m3-callout {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 12px;
+    margin-top: 10px;
+    border-radius: 16px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+  }
+
+  .m3-callout .ico {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+
+  .m3-callout strong {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .m3-callout small {
+    display: block;
+    font-size: 11px;
+    line-height: 1.35;
+    word-break: break-word;
+  }
+
+  .m3-callout.warn {
+    margin-top: 0;
+    margin-bottom: 10px;
+    background: color-mix(in srgb, var(--md-sys-color-secondary-container) 50%, var(--md-sys-color-surface-container));
+    border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--md-sys-color-outline-variant));
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .m3-callout.err {
+    background: var(--md-sys-color-error-container);
+    border-color: color-mix(in srgb, var(--md-sys-color-error) 50%, transparent);
+    color: var(--md-sys-color-on-error-container);
+  }
+
+  .m3-mini-cta {
+    flex: none;
+    padding: 7px 14px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    font-family: var(--font-expressive);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  /* Engines Sheet: Two Expressive Selector Cards */
+  .eng-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .eng-card {
+    text-align: left;
+    padding: 12px;
+    border-radius: 22px;
+    background: var(--md-sys-color-surface-container);
+    border: 1.5px solid var(--md-sys-color-outline-variant);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition:
+      background-color 200ms var(--md-sys-motion-effects-default),
+      border-color 200ms var(--md-sys-motion-effects-default),
+      border-radius 280ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .eng-card:hover {
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .eng-card.active {
+    background: var(--md-sys-color-secondary-container);
+    border-color: var(--md-sys-color-primary);
+    border-radius: 18px;
+  }
+
+  .eng-card:active {
+    border-radius: 14px;
+  }
+
+  .eng-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .eng-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+    transition:
+      border-radius 280ms var(--md-sys-motion-spatial-default),
+      background-color 200ms var(--md-sys-motion-effects-default);
+  }
+
+  .eng-ico .ico {
+    width: 17px;
+    height: 17px;
+  }
+
+  .eng-card.active .eng-ico {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+
+  .eng-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 7px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .eng-pill.ok {
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .eng-card strong {
+    font-family: var(--font-expressive);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .eng-card.active strong {
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .eng-card small {
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .eng-card.active small {
+    color: var(--md-sys-color-on-secondary-container);
+    opacity: 0.85;
+  }
+
+  .eng-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .eng-preset {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    transition:
+      background-color 180ms var(--md-sys-motion-effects-fast),
+      border-color 180ms var(--md-sys-motion-effects-fast),
+      border-radius 220ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .eng-preset:hover:not(:disabled) {
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .eng-preset.active {
+    background: var(--md-sys-color-primary-container);
+    border-color: var(--md-sys-color-primary);
+    border-radius: 12px;
+  }
+
+  .eng-preset strong {
+    display: block;
+    font-family: var(--font-expressive);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .eng-preset.active strong {
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  .eng-preset small {
+    display: block;
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .eng-preset.active small {
+    color: var(--md-sys-color-on-primary-container);
+    opacity: 0.84;
+  }
+
+  .m3-info-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 18px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .m3-info-strip strong {
+    display: block;
+    font-family: var(--font-expressive);
+    font-size: 13px;
+  }
+
+  .m3-info-strip small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .m3-feature-row {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 12px;
+    border-radius: 20px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    transition:
+      background-color 180ms var(--md-sys-motion-effects-fast),
+      border-radius 220ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .m3-feature-row:hover {
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .m3-feature-row:active {
+    border-radius: 14px;
+  }
+
+  .m3-feature-row strong {
+    display: block;
+    font-family: var(--font-expressive);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .m3-feature-row small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .m3-feature-ico {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    transition: border-radius 260ms var(--md-sys-motion-spatial-default);
+  }
+
+  .m3-feature-ico.on {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .m3-feature-ico .ico {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* Doctor Sheet: Summary Pills, Re-run Button, Progress & Semantic Checklist */
+  .doc-meta-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 5px;
+  }
+
+  .doc-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
+    color: var(--md-sys-color-on-surface);
+    font-size: 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .m3-rerun-btn {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
+    color: var(--md-sys-color-on-surface);
+    transition:
+      background-color 160ms var(--md-sys-motion-effects-fast),
+      transform 260ms var(--md-sys-motion-spatial-fast),
+      border-radius 220ms var(--md-sys-motion-spatial-fast);
+  }
+
+  .m3-rerun-btn .ico {
+    width: 17px;
+    height: 17px;
+  }
+
+  .m3-rerun-btn:hover {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .m3-rerun-btn:active {
+    border-radius: 12px;
+    transform: rotate(90deg) scale(0.94);
+  }
+
+  .m3-progress {
+    height: 4px;
+    width: 100%;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-surface-container-highest);
+    overflow: hidden;
+    margin-bottom: 12px;
+  }
+
+  .m3-progress-bar {
+    height: 100%;
+    width: 42%;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-primary);
+    animation: m3-indeterminate 1.2s var(--md-sys-motion-effects-default) infinite;
+  }
+
+  @keyframes m3-indeterminate {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(260%);
+    }
+  }
+
+  .doc-row {
+    align-items: flex-start;
+  }
+
+  .doc-sev-ico {
+    width: 28px;
+    height: 28px;
+    flex: none;
+    margin-top: 1px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .doc-sev-ico .ico {
+    width: 15px;
+    height: 15px;
+  }
+
+  .doc-sev-ico[data-sev='ok'] {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .doc-sev-ico[data-sev='warning'] {
+    background: color-mix(in srgb, var(--md-sys-color-warning) 22%, var(--md-sys-color-surface));
+    color: var(--md-sys-color-warning);
+  }
+
+  .doc-sev-ico[data-sev='error'] {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+  }
+
+  .doc-evidence {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    word-break: break-word;
+  }
+
+  .doc-sev-tag {
+    flex: none;
+    margin-top: 2px;
+    padding: 3px 7px;
+    border-radius: var(--md-sys-shape-corner-sm);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .doc-sev-tag[data-sev='ok'] {
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .doc-sev-tag[data-sev='warning'] {
+    background: color-mix(in srgb, var(--md-sys-color-warning) 22%, var(--md-sys-color-surface));
+    color: var(--md-sys-color-warning);
+  }
+
+  .doc-sev-tag[data-sev='error'] {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
   }
 </style>

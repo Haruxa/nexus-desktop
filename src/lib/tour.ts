@@ -32,7 +32,7 @@ const TOUR_BY_LOCALE: Record<Locale, readonly TourStep[]> = {
     {
       id: 'connect',
       title: 'Ready to go',
-      body: 'Your settings and revisions are stored locally in SQLite. You can switch languages, update Nexus. Core from GitHub, or roll back snapshots anytime in Settings.',
+      body: 'Your settings and revisions are stored locally in SQLite. You can switch languages, update NexusCore from GitHub, or roll back snapshots anytime in Settings.',
       hint: 'Step 4 of 4 · Re-open this guide anytime in Settings',
     },
   ],
@@ -136,7 +136,7 @@ const TOUR_BY_LOCALE: Record<Locale, readonly TourStep[]> = {
     {
       id: 'connect',
       title: 'Todo listo',
-      body: 'Tus ajustes y copias se guardan localmente en SQLite. Cambia el idioma o actualiza Nexus. Core desde GitHub en Ajustes.',
+      body: 'Tus ajustes y copias se guardan localmente en SQLite. Cambia el idioma o actualiza NexusCore desde GitHub en Ajustes.',
       hint: 'Paso 4 de 4 · Puedes reabrir esta guía cuando quieras en Ajustes',
     },
   ],

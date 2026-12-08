@@ -1,11 +1,12 @@
-//! Decoupled Tauri 2 desktop client host for Nexus Core (`410x580`).
+#![allow(non_snake_case)]
+//! Decoupled Tauri 2 desktop client host `Nexus.` (`Nexus.exe`, `410x580`).
 //!
-//! Launches the external `nexus-core` daemon (`nexusd.exe`) as a loopback-only sidecar process,
+//! Launches the external `NexusCore` daemon (`NexusCore.exe`) as a loopback-only sidecar process,
 //! hands it a freshly generated per-session Bearer token strictly via `NEXUS_API_TOKEN` env,
 //! waits for its single-line `--ready-json` readiness handshake, and passes `{ api_base, token }`
 //! to the Svelte 5 UI via `get_api_bootstrap`.
 //!
-//! If `nexusd.exe` is missing, the client opens cleanly and provides `download_and_start_core`
+//! If `NexusCore.exe` is missing, the client opens cleanly and provides `download_and_start_core`
 //! to fetch & SHA256-verify the official `nexus-core` GitHub Release and start it live.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -90,7 +91,7 @@ fn get_api_bootstrap(state: tauri::State<'_, CoreHostState>) -> ApiBootstrap {
     }
 }
 
-/// Downloads and SHA256-verifies `nexusd.exe` from GitHub Releases, stops any previous sidecar,
+/// Downloads and SHA256-verifies `NexusCore.exe` from GitHub Releases, stops any previous sidecar,
 /// starts the freshly verified daemon, and returns the live `ApiBootstrap`.
 #[tauri::command]
 async fn download_and_start_core(
@@ -98,7 +99,7 @@ async fn download_and_start_core(
     repo: Option<String>,
     tag: Option<String>,
 ) -> Result<ApiBootstrap, String> {
-    // Stop running sidecar first so Windows unlocks `nexusd.exe` before atomic replace.
+    // Stop running sidecar first so Windows unlocks `NexusCore.exe` before atomic replace.
     if let Ok(mut guard) = state.inner.lock() {
         guard.stop_child();
     }
@@ -110,7 +111,7 @@ async fn download_and_start_core(
     .map_err(|err| format!("Фоновая задача загрузки прервана: {err}"))??;
 
     let bin_path = PathBuf::from(&meta.binary_path);
-    let (bootstrap, child) = spawn_nexusd_from_path(Some(bin_path));
+    let (bootstrap, child) = spawn_core_from_path(Some(bin_path));
     if let Some(err) = bootstrap.core_error.clone() {
         return Err(err);
     }
@@ -147,10 +148,36 @@ fn open_tg_proxy_link(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer.exe")
-            .arg(&url)
-            .spawn()
-            .map_err(|err| format!("Не удалось открыть Telegram: {err}"))?;
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let wide_url: Vec<u16> = OsStr::new(&url)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `url` passed strict `is_valid_local_tg_proxy_uri` validation; both strings are
+        // NUL-terminated UTF-16 buffers valid for the duration of `ShellExecuteW`.
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                wide_url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        } as isize;
+        if rc <= 32 {
+            return Err(format!(
+                "Не удалось открыть tg:// в Telegram (ShellExecuteW={rc}). Скопируйте ссылку и вставьте вручную."
+            ));
+        }
         Ok(())
     }
     #[cfg(not(target_os = "windows"))]
@@ -200,7 +227,7 @@ fn empty_bootstrap(core_error: Option<String>) -> ApiBootstrap {
     }
 }
 
-fn locate_nexusd_binary() -> Option<PathBuf> {
+fn locate_core_binary() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("NEXUS_CORE_BIN") {
         let p = PathBuf::from(explicit.trim());
         if p.is_file() {
@@ -208,54 +235,56 @@ fn locate_nexusd_binary() -> Option<PathBuf> {
         }
     }
 
-    let exe_name = if cfg!(target_os = "windows") {
-        "nexusd.exe"
+    let exe_names: &[&str] = if cfg!(target_os = "windows") {
+        &["NexusCore.exe", "nexusd.exe"]
     } else {
-        "nexusd"
+        &["NexusCore", "nexusd"]
     };
 
-    if let Ok(current_exe) = std::env::current_exe()
-        && let Some(dir) = current_exe.parent()
-    {
-        let sibling = dir.join(exe_name);
-        if sibling.is_file() {
-            return Some(sibling);
+    for exe_name in exe_names {
+        if let Ok(current_exe) = std::env::current_exe()
+            && let Some(dir) = current_exe.parent()
+        {
+            let sibling = dir.join(exe_name);
+            if sibling.is_file() && sibling != current_exe {
+                return Some(sibling);
+            }
+            let bin_sub = dir.join("bin").join(exe_name);
+            if bin_sub.is_file() {
+                return Some(bin_sub);
+            }
         }
-        let bin_sub = dir.join("bin").join(exe_name);
-        if bin_sub.is_file() {
-            return Some(bin_sub);
-        }
-    }
 
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let installed = PathBuf::from(local_app_data)
-            .join("NexusCore")
-            .join("bin")
-            .join(exe_name);
-        if installed.is_file() {
-            return Some(installed);
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let installed = PathBuf::from(local_app_data)
+                .join("NexusCore")
+                .join("bin")
+                .join(exe_name);
+            if installed.is_file() {
+                return Some(installed);
+            }
         }
-    }
 
-    #[cfg(debug_assertions)]
-    {
-        let dev_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("bin")
-            .join(exe_name);
-        if dev_candidate.is_file() {
-            return Some(dev_candidate);
+        #[cfg(debug_assertions)]
+        {
+            let dev_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("bin")
+                .join(exe_name);
+            if dev_candidate.is_file() {
+                return Some(dev_candidate);
+            }
         }
     }
 
     None
 }
 
-fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Option<Child>) {
+fn spawn_core_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Option<Child>) {
     let token = generate_session_token();
-    let Some(bin_path) = explicit_path.or_else(locate_nexusd_binary) else {
+    let Some(bin_path) = explicit_path.or_else(locate_core_binary) else {
         return (
             empty_bootstrap(Some(
-                "Ядро nexus-core (nexusd.exe) ещё не скачано. Нажмите «Скачать ядро с GitHub»."
+                "Ядро NexusCore (NexusCore.exe) ещё не скачано. Нажмите «Скачать ядро с GitHub»."
                     .to_owned(),
             )),
             None,
@@ -284,7 +313,7 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
         Ok(c) => c,
         Err(err) => {
             return (
-                empty_bootstrap(Some(format!("Не удалось запустить nexusd: {err}"))),
+                empty_bootstrap(Some(format!("Не удалось запустить NexusCore: {err}"))),
                 None,
             );
         }
@@ -293,7 +322,7 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         return (
-            empty_bootstrap(Some("Не удалось получить stdout от nexusd".to_owned())),
+            empty_bootstrap(Some("Не удалось получить stdout от NexusCore".to_owned())),
             None,
         );
     };
@@ -304,7 +333,7 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
         let mut line = String::new();
         match reader.read_line(&mut line) {
             Ok(0) => {
-                let _ = tx.send(Err("nexusd завершился до готовности API".to_owned()));
+                let _ = tx.send(Err("NexusCore завершился до готовности API".to_owned()));
             }
             Ok(_) => {
                 let parsed: Result<ReadyEnvelope, _> = serde_json::from_str(line.trim());
@@ -313,15 +342,16 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
                         let _ = tx.send(Ok(env.api_base));
                     }
                     Ok(_) => {
-                        let _ = tx.send(Err("nexusd вернул не-loopback адрес API".to_owned()));
+                        let _ = tx.send(Err("NexusCore вернул не-loopback адрес API".to_owned()));
                     }
                     Err(err) => {
-                        let _ = tx.send(Err(format!("Некорректный ready-json от nexusd: {err}")));
+                        let _ =
+                            tx.send(Err(format!("Некорректный ready-json от NexusCore: {err}")));
                     }
                 }
             }
             Err(err) => {
-                let _ = tx.send(Err(format!("Ошибка чтения готовности nexusd: {err}")));
+                let _ = tx.send(Err(format!("Ошибка чтения готовности NexusCore: {err}")));
             }
         }
     });
@@ -353,7 +383,7 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
             let _ = child.wait();
             (
                 empty_bootstrap(Some(
-                    "Таймаут запуска локального ядра nexusd (10с)".to_owned(),
+                    "Таймаут запуска локального ядра NexusCore (10с)".to_owned(),
                 )),
                 None,
             )
@@ -362,7 +392,7 @@ fn spawn_nexusd_from_path(explicit_path: Option<PathBuf>) -> (ApiBootstrap, Opti
 }
 
 fn main() {
-    let (bootstrap, child) = spawn_nexusd_from_path(None);
+    let (bootstrap, child) = spawn_core_from_path(None);
     let host_state = CoreHostState {
         inner: Arc::new(Mutex::new(CoreRuntime { bootstrap, child })),
     };

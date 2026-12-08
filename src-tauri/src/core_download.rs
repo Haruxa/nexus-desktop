@@ -1,10 +1,10 @@
-//! Fail-closed GitHub Release downloader and SHA256 verifier for `nexusd.exe`.
+//! Fail-closed GitHub Release downloader and SHA256 verifier for `NexusCore.exe`.
 //!
 //! Enforces:
 //! - Strict HTTPS allowlist (`api.github.com`, `github.com`, `*.githubusercontent.com`).
 //! - Strict `owner/repo` slug validation.
 //! - Mandatory SHA256 verification against `SHA256SUMS.txt` and/or GitHub asset digest
-//!   (and optional `pinned_sha256`) before placing `nexusd.exe` into `%LOCALAPPDATA%\NexusCore\bin`.
+//!   (and optional `pinned_sha256`) before placing `NexusCore.exe` into `%LOCALAPPDATA%\NexusCore\bin`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ impl Default for CoreSourceConfig {
         serde_json::from_str(EMBEDDED_CORE_SOURCE).unwrap_or_else(|_| Self {
             repo: "Haruxa/nexus-core".to_owned(),
             tag: "latest".to_owned(),
-            asset_name: "nexusd-windows-x64.exe".to_owned(),
+            asset_name: "NexusCore-windows-x64.exe".to_owned(),
             checksums_asset: "SHA256SUMS.txt".to_owned(),
             pinned_sha256: None,
         })
@@ -177,8 +177,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Downloads `nexusd-windows-x64.exe` from GitHub Releases, verifies its SHA256 digest
-/// fail-closed, and atomically installs it to `%LOCALAPPDATA%\NexusCore\bin\nexusd.exe`.
+/// Downloads `NexusCore-windows-x64.exe` from GitHub Releases, verifies its SHA256 digest
+/// fail-closed, and atomically installs it to `%LOCALAPPDATA%\NexusCore\bin\NexusCore.exe`.
 pub fn download_and_verify_core(
     repo_override: Option<&str>,
     tag_override: Option<&str>,
@@ -327,9 +327,9 @@ pub fn download_and_verify_core(
         .map_err(|err| format!("Не удалось создать папку {}: {err}", bin_dir.display()))?;
 
     let exe_name = if cfg!(target_os = "windows") {
-        "nexusd.exe"
+        "NexusCore.exe"
     } else {
-        "nexusd"
+        "NexusCore"
     };
     let final_path = bin_dir.join(exe_name);
     let tmp_path = bin_dir.join(format!("{exe_name}.tmp"));
@@ -364,7 +364,7 @@ fn write_file_atomic(tmp_path: &Path, final_path: &Path, bytes: &[u8]) -> Result
     }
     std::fs::rename(tmp_path, final_path).map_err(|err| {
         let _ = std::fs::remove_file(tmp_path);
-        format!("Не удалось установить nexusd.exe (возможно, процесс ещё занят): {err}")
+        format!("Не удалось установить NexusCore.exe (возможно, процесс ещё занят): {err}")
     })
 }
 
@@ -389,25 +389,25 @@ mod tests {
             "https://api.github.com/repos/a/b/releases/latest"
         ));
         assert!(is_allowed_github_url(
-            "https://github.com/a/b/releases/download/v0.1.0/nexusd-windows-x64.exe"
+            "https://github.com/a/b/releases/download/v0.1.0/NexusCore-windows-x64.exe"
         ));
         assert!(!is_allowed_github_url(
-            "http://github.com/a/b/releases/download/v0.1.0/nexusd.exe"
+            "http://github.com/a/b/releases/download/v0.1.0/NexusCore.exe"
         ));
-        assert!(!is_allowed_github_url("https://evil.example/nexusd.exe"));
+        assert!(!is_allowed_github_url("https://evil.example/NexusCore.exe"));
     }
 
     #[test]
     fn parses_sha256sums_and_rejects_malformed_hashes() {
         let valid_hash = "9424c6bf053e2e31e1534c94da5be913c88121e180bb8e4824406acf6a1e415e";
         let sums = format!(
-            "# comment\n{valid_hash}  nexusd-windows-x64.exe\nnot-a-hash  nexus-windows-x64.exe\n"
+            "# comment\n{valid_hash}  NexusCore-windows-x64.exe\nnot-a-hash  nexusctl-windows-x64.exe\n"
         );
         assert_eq!(
-            parse_sha256sums(&sums, "nexusd-windows-x64.exe").as_deref(),
+            parse_sha256sums(&sums, "NexusCore-windows-x64.exe").as_deref(),
             Some(valid_hash)
         );
-        assert!(parse_sha256sums(&sums, "nexus-windows-x64.exe").is_none());
+        assert!(parse_sha256sums(&sums, "nexusctl-windows-x64.exe").is_none());
         assert!(parse_sha256sums(&sums, "missing.exe").is_none());
     }
 }

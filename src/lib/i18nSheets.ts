@@ -294,7 +294,7 @@ const EN: SheetMessages = {
   serviceOpenDoctorBtn: 'Open full diagnostics',
 
   logNote:
-    'Live Nexus. Core & winws2.exe logs (auto-refreshing). Also saved to file: {path}.',
+    'Live NexusCore & engine logs (auto-refreshing). Also saved to file: {path}.',
   logFilterAll: 'All',
   logFilterCore: 'Core',
   logFilterErr: 'Errors',
@@ -1013,7 +1013,7 @@ const ES: SheetMessages = {
   serviceTgWsEnableBtn: 'Activar TG WS Proxy integrado',
   serviceOpenDoctorBtn: 'Abrir diagnóstico completo',
 
-  logNote: 'Registros en vivo de Nexus. Core y winws2.exe. Archivo: {path}.',
+  logNote: 'Registros en vivo de NexusCore y el motor. Archivo: {path}.',
   logFilterAll: 'Todo',
   logFilterCore: 'Núcleo',
   logFilterErr: 'Errores',
@@ -1120,7 +1120,7 @@ const DE: SheetMessages = {
   serviceTgWsEnableBtn: 'Integrierten TG WS Proxy aktivieren',
   serviceOpenDoctorBtn: 'Vollständige Diagnose öffnen',
 
-  logNote: 'Live-Protokolle von Nexus. Core & winws2.exe. Datei: {path}.',
+  logNote: 'Live-Protokolle von NexusCore & Engine. Datei: {path}.',
   logFilterAll: 'Alle',
   logFilterCore: 'Kern',
   logFilterErr: 'Fehler',

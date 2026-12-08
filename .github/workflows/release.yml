@@ -1,4 +1,4 @@
-name: Release Nexus Desktop
+name: Release Nexus.
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build NexusCore Desktop Client (Windows x64)
+    name: Build Nexus. Desktop App (Windows x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test
 
-      - name: Build NexusCore.exe
+      - name: Build Nexus.exe
         run: npm run tauri -- build --no-bundle
 
       - name: Prepare release assets and SHA256SUMS.txt
@@ -45,7 +45,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path release-stage -Force | Out-Null
           New-Item -ItemType Directory -Path release-assets -Force | Out-Null
-          Copy-Item src-tauri/target/release/nexus-desktop-host.exe release-stage/Nexus.exe
+          Copy-Item src-tauri/target/release/Nexus.exe release-stage/Nexus.exe
           Copy-Item src-tauri/target/release/WebView2Loader.dll release-stage/WebView2Loader.dll
           Copy-Item LICENSE release-stage/LICENSE
           Compress-Archive -Path release-stage/* -DestinationPath release-assets/Nexus-windows-x64.zip -Force

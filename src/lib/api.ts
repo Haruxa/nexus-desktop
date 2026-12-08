@@ -15,12 +15,47 @@ export type ServiceHealthState =
   | 'degraded'
   | 'unavailable';
 
+export type BackendIdDto = 'nexus_engine' | 'zapret2' | 'mihomo' | 'direct';
+
 export interface BackendStatusDto {
-  id: 'zapret2' | 'mihomo' | 'direct';
+  id: BackendIdDto;
   version: string | null;
   trust: 'UNVERIFIED' | 'VERIFIED' | 'TAMPERED' | 'MISSING';
   available: boolean;
   reason: string | null;
+}
+
+export interface NativeEngineStatsDto {
+  packets_total: number;
+  packets_desynced: number;
+  packets_direct: number;
+  packets_blocked: number;
+  packets_emitted: number;
+  tls_handshakes: number;
+  quic_initials: number;
+  http_requests: number;
+  app_rule_hits: number;
+  active_flows: number;
+}
+
+export interface NativeEngineStrategyDto {
+  name: string;
+  tls_method: string;
+  quic_method: string;
+  fake_repeats: number;
+  split_pos: number;
+  seqovl: number;
+  fake_sni: string;
+}
+
+export interface NativeEngineStatusDto {
+  backend_id: 'nexus_engine';
+  version: string | null;
+  trust: 'UNVERIFIED' | 'VERIFIED' | 'TAMPERED' | 'MISSING';
+  available: boolean;
+  reason: string | null;
+  strategy: NativeEngineStrategyDto;
+  stats: NativeEngineStatsDto;
 }
 
 export interface ServiceHealthDto {
@@ -93,6 +128,7 @@ export interface NexusConfigDto {
   mode: CoreMode;
   startup: { auto_start: boolean };
   backends: {
+    nexus_engine?: { enabled: boolean; verified_manifest: string | null };
     zapret2: { enabled: boolean; verified_manifest: string | null };
     mihomo: { enabled: boolean; verified_manifest: string | null };
   };
@@ -267,10 +303,13 @@ export interface TgWsStatusDto {
   tg_link: string;
   tme_link: string;
   tcp_fallback: boolean;
+  cf_proxy_enabled: boolean;
+  cf_proxy_domains: string[];
   dc_redirects: Record<string, string>;
   connections_total: number;
   connections_active: number;
   connections_ws: number;
+  connections_cf: number;
   connections_tcp_fallback: number;
   bytes_up: number;
   bytes_down: number;
@@ -477,8 +516,23 @@ export class NexusApiClient {
     });
   }
 
-  startCore(backend: 'zapret2' | 'mihomo' | 'direct' = 'zapret2'): Promise<{ operation_id: string }> {
+  startCore(backend: BackendIdDto = 'nexus_engine'): Promise<{ operation_id: string }> {
     return this.request<{ operation_id: string }>('POST', '/v1/core/start', { backend });
+  }
+
+  getEngineStatus(): Promise<NativeEngineStatusDto> {
+    return this.request<NativeEngineStatusDto>('GET', '/v1/engine/status');
+  }
+
+  setEngineStrategy(preset: string): Promise<NativeEngineStatusDto> {
+    return this.request<NativeEngineStatusDto>('POST', '/v1/engine/strategy', { preset });
+  }
+
+  syncNativeDriver(): Promise<{
+    sync: { version: string; dir: string; already_installed: boolean };
+    engine: NativeEngineStatusDto;
+  }> {
+    return this.request('POST', '/v1/engine/sync-driver');
   }
 
   stopCore(): Promise<{ operation_id: string }> {
@@ -555,7 +609,12 @@ export class NexusApiClient {
     return this.request<TgWsStatusDto>('GET', '/v1/tgws/status');
   }
 
-  startTgWs(opts?: { port?: number; tcp_fallback?: boolean }): Promise<TgWsStatusDto> {
+  startTgWs(opts?: {
+    port?: number;
+    tcp_fallback?: boolean;
+    cf_proxy_enabled?: boolean;
+    cf_proxy_domains?: string[];
+  }): Promise<TgWsStatusDto> {
     return this.request<TgWsStatusDto>('POST', '/v1/tgws/start', opts ?? {});
   }
 
