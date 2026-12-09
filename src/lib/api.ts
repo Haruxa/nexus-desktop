@@ -34,18 +34,23 @@ export interface NativeEngineStatsDto {
   tls_handshakes: number;
   quic_initials: number;
   http_requests: number;
+  voice_handshakes?: number;
   app_rule_hits: number;
+  send_errors?: number;
   active_flows: number;
 }
 
 export interface NativeEngineStrategyDto {
+  preset_id?: string;
   name: string;
   tls_method: string;
   quic_method: string;
+  voice_method?: string;
   fake_repeats: number;
   split_pos: number;
   seqovl: number;
   fake_sni: string;
+  discord_voice_desync?: boolean;
 }
 
 export interface NativeEngineStatusDto {
@@ -524,8 +529,11 @@ export class NexusApiClient {
     return this.request<NativeEngineStatusDto>('GET', '/v1/engine/status');
   }
 
-  setEngineStrategy(preset: string): Promise<NativeEngineStatusDto> {
-    return this.request<NativeEngineStatusDto>('POST', '/v1/engine/strategy', { preset });
+  setEngineStrategy(preset?: string, fakeSni?: string): Promise<NativeEngineStatusDto> {
+    const body: Record<string, string> = {};
+    if (preset) body.preset = preset;
+    if (fakeSni) body.fake_sni = fakeSni;
+    return this.request<NativeEngineStatusDto>('POST', '/v1/engine/strategy', body);
   }
 
   syncNativeDriver(): Promise<{

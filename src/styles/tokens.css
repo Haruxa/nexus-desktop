@@ -190,6 +190,40 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* Global Material 3 Expressive scrollbar fallback for native scroll regions (WebView2 / Chromium) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 36%, transparent);
+  border-radius: var(--md-sys-shape-corner-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--md-sys-color-primary);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--md-sys-color-primary);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 body.reduced-motion *,
 body.reduced-motion *::before,
 body.reduced-motion *::after,

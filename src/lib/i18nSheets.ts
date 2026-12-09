@@ -73,6 +73,11 @@ export interface SheetMessages {
   enginesVersionUnknown: string;
   enginesShaChecked: string;
   enginesTgWsSection: string;
+  enginesMaskTitle: string;
+  enginesMaskSub: string;
+  enginesMaskPlaceholder: string;
+  enginesMaskApply: string;
+  enginesMaskApplied: string;
   enginesTgWsListening: string;
   enginesTgWsIdle: string;
 
@@ -197,10 +202,18 @@ export interface SheetMessages {
   genOrGoal: string;
   genPresetBalanced: string;
   genPresetBalancedSub: string;
+  genPresetVoice: string;
+  genPresetVoiceSub: string;
   genPresetTspu: string;
   genPresetTspuSub: string;
+  genPresetFakeTls: string;
+  genPresetFakeTlsSub: string;
   genPresetSni: string;
   genPresetSniSub: string;
+  genPresetTtl: string;
+  genPresetTtlSub: string;
+  genPresetAlt: string;
+  genPresetAltSub: string;
   genPresetPing: string;
   genPresetPingSub: string;
   genWhatToOpen: string;
@@ -309,6 +322,11 @@ const EN: SheetMessages = {
   enginesVersionUnknown: 'version unknown',
   enginesShaChecked: 'files verified by SHA256',
   enginesTgWsSection: 'Built-in Telegram proxy',
+  enginesMaskTitle: 'Traffic mask (SNI)',
+  enginesMaskSub: 'Whitelisted domain used in TCP TLS & Discord Voice decoys',
+  enginesMaskPlaceholder: 'Custom domain, e.g. vk.com',
+  enginesMaskApply: 'Apply',
+  enginesMaskApplied: 'Masked as',
   enginesTgWsListening: 'Listening on {addr} · no admin rights required',
   enginesTgWsIdle: 'Native Rust bridge over wss://kws*.web.telegram.org/apiws',
 
@@ -432,12 +450,20 @@ const EN: SheetMessages = {
   genSmartPackBtn: 'Generate 3 smart variants',
   genReadyVariants: 'Ready variants (pick any)',
   genOrGoal: 'Or choose a goal',
-  genPresetBalanced: 'Balanced',
-  genPresetBalancedSub: 'For YouTube, Discord, and general sites',
-  genPresetTspu: 'Anti-DPI',
-  genPresetTspuSub: 'Stronger desync for strict filtering',
+  genPresetBalanced: 'Universal',
+  genPresetBalancedSub: 'YouTube, Discord, voice & screen · TTL 5',
+  genPresetVoice: 'VK Play Shield',
+  genPresetVoiceSub: 'Deep vkplay.ru mask · TTL 6 + SeqOvl 128',
+  genPresetTspu: 'Heavy TSPU',
+  genPresetTspuSub: 'BadSeq bypass (if ISP ignores Low-TTL)',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: 'Fake handshakes + packet disorder',
   genPresetSni: 'SNI Shield',
-  genPresetSniSub: 'Splits and masks TLS SNI hostname',
+  genPresetSniSub: 'Splits SNI + bad-checksum voice',
+  genPresetTtl: 'TTL Bypass',
+  genPresetTtlSub: 'TTL 5 + split pos 1 · boosted voice',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: 'Alternative sequence-shift bypass',
   genPresetPing: 'Low Ping',
   genPresetPingSub: 'Lightweight mode for games & calls',
   genWhatToOpen: 'Services to cover',
@@ -547,6 +573,11 @@ const RU: SheetMessages = {
   enginesVersionUnknown: 'версия не определена',
   enginesShaChecked: 'файлы проверены по SHA256',
   enginesTgWsSection: 'Встроенный прокси для Telegram',
+  enginesMaskTitle: 'Маскировка под сайт (SNI)',
+  enginesMaskSub: 'Белый домен для TCP TLS и голоса Discord',
+  enginesMaskPlaceholder: 'Свой сайт, напр. vk.com',
+  enginesMaskApply: 'Применить',
+  enginesMaskApplied: 'Маскировка:',
   enginesTgWsListening: 'Слушает {addr} · без прав администратора',
   enginesTgWsIdle: 'Встроенный Rust-мост через wss://kws*.web.telegram.org/apiws',
 
@@ -670,12 +701,20 @@ const RU: SheetMessages = {
   genSmartPackBtn: 'Подобрать 3 умных варианта',
   genReadyVariants: 'Готовые варианты (выберите любой)',
   genOrGoal: 'Или выберите цель',
-  genPresetBalanced: 'Баланс',
-  genPresetBalancedSub: 'Для YouTube, Discord и всех сайтов',
-  genPresetTspu: 'Анти-ТСПУ',
-  genPresetTspuSub: 'Усиленный обход при жёстких блоках',
+  genPresetBalanced: 'Универсальный',
+  genPresetBalancedSub: 'YouTube, Discord, голос и демка · TTL 5',
+  genPresetVoice: 'VK Play Щит',
+  genPresetVoiceSub: 'Глубокая маска vkplay.ru · TTL 6 + SeqOvl',
+  genPresetTspu: 'Анти-ТСПУ (BadSeq)',
+  genPresetTspuSub: 'Сдвиг SEQ (если провайдер режет TTL)',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: 'Фейк-рукопожатия + перестановка',
   genPresetSni: 'SNI-Щит',
-  genPresetSniSub: 'Скрывает имя открываемого сайта',
+  genPresetSniSub: 'Разрыв SNI + обход голоса (BadSum)',
+  genPresetTtl: 'TTL-обход',
+  genPresetTtlSub: 'TTL 5 + разрез с 1 байта · голос и YouTube',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: 'Альтернативный сдвиг SEQ + голос',
   genPresetPing: 'Мин. пинг',
   genPresetPingSub: 'Лёгкий режим для игр и звонков',
   genWhatToOpen: 'Что нужно открывать',
@@ -781,6 +820,11 @@ const UK: SheetMessages = {
   enginesVersionUnknown: 'версію не визначено',
   enginesShaChecked: 'файли перевірено за SHA256',
   enginesTgWsSection: 'Вбудований проксі для Telegram',
+  enginesMaskTitle: 'Маскування під сайт (SNI)',
+  enginesMaskSub: 'Білий домен для TCP TLS і голосу Discord',
+  enginesMaskPlaceholder: 'Свій сайт, напр. vk.com',
+  enginesMaskApply: 'Застосувати',
+  enginesMaskApplied: 'Маскування:',
   enginesTgWsListening: 'Слухає {addr} · без прав адміністратора',
   enginesTgWsIdle: 'Вбудований Rust-міст через wss://kws*.web.telegram.org/apiws',
 
@@ -830,10 +874,22 @@ const UK: SheetMessages = {
   genSmartPackBtn: 'Згенерувати 3 розумні варіанти',
   genReadyVariants: 'Готові варіанти',
   genOrGoal: 'Або оберіть мету',
-  genPresetBalanced: 'Баланс',
-  genPresetTspu: 'Анти-DPI',
+  genPresetBalanced: 'Універсальний',
+  genPresetBalancedSub: 'YouTube, Discord і голос · маска VK Play',
+  genPresetVoice: 'VK Play Щит',
+  genPresetVoiceSub: 'Підміна SNI vkplay.ru + BadSum голос',
+  genPresetTspu: 'Анти-DPI Макс',
+  genPresetTspuSub: 'BadSeq + перестановка для суворого DPI',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: 'Фейк-рукостискання + перестановка',
   genPresetSni: 'SNI-Щит',
+  genPresetSniSub: 'Розрив SNI + обхід голосу',
+  genPresetTtl: 'TTL-обхід',
+  genPresetTtlSub: 'Низький TTL (якщо провайдер ріже BadSum)',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: 'Альтернативний зсув SEQ',
   genPresetPing: 'Мін. пінг',
+  genPresetPingSub: 'Легкий режим для ігор і дзвінків',
   genWhatToOpen: 'Що потрібно відкривати',
   genChipGeneral: 'Загальні сайти',
   genChipGamePorts: 'Ігрові порти',
@@ -903,6 +959,11 @@ const ZH: SheetMessages = {
   enginesVersionUnknown: '未知版本',
   enginesShaChecked: '已通过 SHA256 校验',
   enginesTgWsSection: '内置 Telegram 代理',
+  enginesMaskTitle: '流量伪装域名 (SNI)',
+  enginesMaskSub: '用于 TCP TLS 与 Discord 语音诱饵的白名单域名',
+  enginesMaskPlaceholder: '自定义域名，如 vk.com',
+  enginesMaskApply: '应用',
+  enginesMaskApplied: '已伪装为',
   enginesTgWsListening: '监听 {addr} · 无需管理员权限',
   enginesTgWsIdle: '内置 Rust TLS WebSocket 桥接 (wss://kws*.web.telegram.org/apiws)',
 
@@ -950,10 +1011,22 @@ const ZH: SheetMessages = {
   genSmartPackBtn: '一键生成 3 套智能方案',
   genReadyVariants: '已生成方案',
   genOrGoal: '或选择目标',
-  genPresetBalanced: '均衡',
+  genPresetBalanced: '通用模式',
+  genPresetBalancedSub: 'YouTube、Discord 与语音 · VK Play 伪装',
+  genPresetVoice: 'VK Play 护盾',
+  genPresetVoiceSub: 'vkplay.ru SNI 伪装 + BadSum 语音',
   genPresetTspu: '强力抗干扰',
+  genPresetTspuSub: 'BadSeq 乱序 + 双重诱饵（严格封锁）',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: '伪造握手 + 乱序分片',
   genPresetSni: 'SNI 隐藏',
+  genPresetSniSub: '拆分 SNI + 异常校验语音绕过',
+  genPresetTtl: 'TTL 绕过',
+  genPresetTtlSub: '低 TTL 诱饵（适用于拦截校验异常的运营商）',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: '备选序列号偏移方案',
   genPresetPing: '低延迟',
+  genPresetPingSub: '轻量模式，适合游戏与通话',
   genWhatToOpen: '适用服务',
   genChipGeneral: '常规网站',
   genChipGamePorts: '游戏端口',
@@ -1027,6 +1100,11 @@ const ES: SheetMessages = {
   enginesVersionUnknown: 'versión desconocida',
   enginesShaChecked: 'verificado con SHA256',
   enginesTgWsSection: 'Proxy integrado para Telegram',
+  enginesMaskTitle: 'Máscara de tráfico (SNI)',
+  enginesMaskSub: 'Dominio usado en señuelos TLS y voz de Discord',
+  enginesMaskPlaceholder: 'Dominio propio, ej. vk.com',
+  enginesMaskApply: 'Aplicar',
+  enginesMaskApplied: 'Máscara:',
   enginesTgWsListening: 'Escuchando en {addr} · sin permisos de administrador',
   enginesTgWsIdle: 'Puente nativo Rust vía wss://kws*.web.telegram.org/apiws',
 
@@ -1061,10 +1139,22 @@ const ES: SheetMessages = {
   genSmartPackBtn: 'Generar 3 variantes inteligentes',
   genReadyVariants: 'Variantes listas',
   genOrGoal: 'O elige un objetivo',
-  genPresetBalanced: 'Equilibrado',
-  genPresetTspu: 'Anti-DPI',
+  genPresetBalanced: 'Universal',
+  genPresetBalancedSub: 'YouTube, Discord y voz · máscara VK Play',
+  genPresetVoice: 'Escudo VK Play',
+  genPresetVoiceSub: 'SNI vkplay.ru + voz BadSum',
+  genPresetTspu: 'Anti-DPI Máx',
+  genPresetTspuSub: 'Desorden BadSeq + doble ráfaga',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: 'Handshakes falsos + desorden',
   genPresetSni: 'Escudo SNI',
+  genPresetSniSub: 'Divide SNI + voz BadSum',
+  genPresetTtl: 'Bypass TTL',
+  genPresetTtlSub: 'Señuelos TTL bajo (si BadSum falla)',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: 'Desplazamiento SEQ alternativo',
   genPresetPing: 'Bajo ping',
+  genPresetPingSub: 'Modo ligero para juegos y voz',
   genCreateApplyBtn: 'Crear y aplicar',
   genSaveApplyBtn: 'Guardar y aplicar',
 };
@@ -1134,6 +1224,11 @@ const DE: SheetMessages = {
   enginesVersionUnknown: 'Version unbekannt',
   enginesShaChecked: 'per SHA256 geprüft',
   enginesTgWsSection: 'Integrierter Telegram-Proxy',
+  enginesMaskTitle: 'Traffic-Tarnung (SNI)',
+  enginesMaskSub: 'Whitelist-Domain für TLS- & Discord-Voice-Köder',
+  enginesMaskPlaceholder: 'Eigene Domain, z. B. vk.com',
+  enginesMaskApply: 'Anwenden',
+  enginesMaskApplied: 'Getarnt als',
   enginesTgWsListening: 'Lauscht auf {addr} · ohne Adminrechte',
   enginesTgWsIdle: 'Native Rust-Brücke über wss://kws*.web.telegram.org/apiws',
 
@@ -1168,10 +1263,22 @@ const DE: SheetMessages = {
   genSmartPackBtn: '3 smarte Varianten erzeugen',
   genReadyVariants: 'Fertige Varianten',
   genOrGoal: 'Oder Ziel wählen',
-  genPresetBalanced: 'Ausgewogen',
-  genPresetTspu: 'Anti-DPI',
+  genPresetBalanced: 'Universal',
+  genPresetBalancedSub: 'YouTube, Discord & Sprache · VK Play-Tarnung',
+  genPresetVoice: 'VK Play-Schutz',
+  genPresetVoiceSub: 'vkplay.ru SNI-Tarnung + BadSum-Sprache',
+  genPresetTspu: 'Max Anti-DPI',
+  genPresetTspuSub: 'BadSeq-Unordnung + Dual-Burst',
+  genPresetFakeTls: 'Fake TLS Auto',
+  genPresetFakeTlsSub: 'Fake-Handshakes + Paket-Unordnung',
   genPresetSni: 'SNI-Schutz',
+  genPresetSniSub: 'SNI-Split + BadSum für Sprache',
+  genPresetTtl: 'TTL-Bypass',
+  genPresetTtlSub: 'Niedrige TTL (falls BadSum blockiert wird)',
+  genPresetAlt: 'ALT (BadSeq)',
+  genPresetAltSub: 'Alternativer SEQ-Versatz',
   genPresetPing: 'Niedriger Ping',
+  genPresetPingSub: 'Leichtmodus für Spiele & Anrufe',
   genCreateApplyBtn: 'Erstellen & anwenden',
   genSaveApplyBtn: 'Speichern & anwenden',
 };

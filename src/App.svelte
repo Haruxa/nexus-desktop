@@ -51,6 +51,7 @@
     formatServiceState,
   } from './lib/presentation';
   import { TOUR_STORAGE_KEY, clampTourStep, getTourSteps } from './lib/tour';
+  import ExpressiveScrollbar from './lib/ExpressiveScrollbar.svelte';
 
   type TabId = 'home' | 'routing' | 'settings';
   type SheetId =
@@ -92,6 +93,9 @@
   let prevTabIndex = $state(0);
   let slideDir = $state<'14px' | '-14px'>('14px');
   let activeSheet = $state<SheetId>(null);
+  let mainScrollEl = $state<HTMLElement | null>(null);
+  let sheetScrollEl = $state<HTMLDivElement | null>(null);
+  let sheetScrolled = $state(false);
   let themeLight = $state(false);
   let reducedMotion = $state(false);
   let lang = $state<Locale>(detectInitialLocale());
@@ -138,6 +142,18 @@
 
   // Native Rust packet engine selection & live status
   const ENGINE_STORAGE_KEY = 'nexus.engine.v1';
+  const PRESET_STORAGE_KEY = 'nexus.engine.preset.v1';
+  const MASK_SNI_STORAGE_KEY = 'nexus.engine.fakeSni.v1';
+  const MASK_SNI_CHIPS = [
+    'vkplay.ru',
+    'rutube.ru',
+    'max.ru',
+    '4pda.to',
+    '5ka.ru',
+    'steamcommunity.com',
+  ];
+  let customMaskSniInput = $state('');
+  let enginePrefsRestored = false;
   function detectInitialEngine(): 'nexus_engine' | 'zapret2' {
     try {
       const saved = localStorage.getItem(ENGINE_STORAGE_KEY);
@@ -161,12 +177,58 @@
     notify(next === 'nexus_engine' ? 'Nexus. Native (Rust)' : 'Zapret2 (v1.0.7)');
   }
 
+  const nativePresets = $derived([
+    { id: 'balanced', title: s.genPresetBalanced, sub: s.genPresetBalancedSub },
+    { id: 'vkplay_mask', title: s.genPresetVoice, sub: s.genPresetVoiceSub },
+    { id: 'ttl_bypass', title: s.genPresetTtl, sub: s.genPresetTtlSub },
+    { id: 'aggressive_tspu', title: s.genPresetTspu, sub: s.genPresetTspuSub },
+  ]);
+
+  function nativePresetTitle(presetId: string | undefined): string {
+    const found = nativePresets.find((p) => p.id === (presetId ?? 'balanced'));
+    return found ? found.title : (nativeEngineStatus?.strategy.name ?? s.genPresetBalanced);
+  }
+
   async function applyNativePreset(preset: string) {
     if (!connected || nativeEngineBusy) return;
     nativeEngineBusy = true;
     try {
       nativeEngineStatus = await makeClient().setEngineStrategy(preset);
-      notify(`${nativeEngineStatus.strategy.name} (hot-reload)`);
+      const activeId = nativeEngineStatus.strategy.preset_id ?? preset;
+      try {
+        localStorage.setItem(PRESET_STORAGE_KEY, activeId);
+      } catch {
+        // ignore storage errors
+      }
+      notify(nativePresetTitle(activeId));
+      if (coreState === 'running' && !probingHealth) {
+        void runHealthProbe();
+      }
+    } catch (err) {
+      notify(err instanceof NexusApiError ? err.message : String(err));
+    } finally {
+      nativeEngineBusy = false;
+    }
+  }
+
+  async function applyNativeMask(rawSni: string) {
+    if (!connected || nativeEngineBusy) return;
+    const cleaned = rawSni.trim();
+    if (!cleaned) return;
+    nativeEngineBusy = true;
+    try {
+      nativeEngineStatus = await makeClient().setEngineStrategy(undefined, cleaned);
+      const appliedSni = nativeEngineStatus.strategy.fake_sni;
+      customMaskSniInput = appliedSni;
+      try {
+        localStorage.setItem(MASK_SNI_STORAGE_KEY, appliedSni);
+      } catch {
+        // ignore storage errors
+      }
+      notify(`${s.enginesMaskApplied} ${appliedSni}`);
+      if (coreState === 'running' && !probingHealth) {
+        void runHealthProbe();
+      }
     } catch (err) {
       notify(err instanceof NexusApiError ? err.message : String(err));
     } finally {
@@ -177,12 +239,12 @@
   async function syncNativeWinDivert(silent = false) {
     if (!connected || nativeEngineBusy) return;
     nativeEngineBusy = true;
-    if (!silent) notify('Downloading official WinDivert 2.2.2 (SHA256)…');
+    if (!silent) notify(t.enginesDownloadingDriver);
     try {
       const resp = await makeClient().syncNativeDriver();
       nativeEngineStatus = resp.engine;
       await refreshStatus();
-      if (!silent) notify(`WinDivert ${resp.sync.version} verified (SHA256 OK)`);
+      if (!silent) notify(`WinDivert ${resp.sync.version} (${s.profilesShaOk})`);
     } catch (err) {
       if (!silent) notify(err instanceof NexusApiError ? err.message : String(err));
     } finally {
@@ -464,6 +526,28 @@
       configSnap = cfg;
       if (eng) {
         nativeEngineStatus = eng;
+        if (!customMaskSniInput && eng.strategy?.fake_sni) {
+          customMaskSniInput = eng.strategy.fake_sni;
+        }
+        if (!enginePrefsRestored) {
+          enginePrefsRestored = true;
+          try {
+            const savedPreset = localStorage.getItem(PRESET_STORAGE_KEY) ?? undefined;
+            const savedMask = localStorage.getItem(MASK_SNI_STORAGE_KEY) ?? undefined;
+            const needPreset = savedPreset && savedPreset !== (eng.strategy.preset_id ?? 'balanced');
+            const needMask = savedMask && savedMask !== eng.strategy.fake_sni;
+            if (needPreset || needMask) {
+              const restored = await client.setEngineStrategy(
+                needPreset ? savedPreset : undefined,
+                needMask ? savedMask : undefined,
+              );
+              nativeEngineStatus = restored;
+              customMaskSniInput = restored.strategy.fake_sni;
+            }
+          } catch {
+            // ignore restore errors; keep core defaults
+          }
+        }
       }
       if (tgws) {
         tgwsStatus = tgws;
@@ -1522,9 +1606,14 @@
     slideDir = nextIdx >= prevTabIndex ? '14px' : '-14px';
     prevTabIndex = nextIdx;
     activeTab = next;
-    const mainEl = document.querySelector('main');
-    if (mainEl) mainEl.scrollTop = 0;
+    if (mainScrollEl) mainScrollEl.scrollTop = 0;
   }
+
+  $effect(() => {
+    void activeSheet;
+    sheetScrolled = false;
+    if (sheetScrollEl) sheetScrollEl.scrollTop = 0;
+  });
 
   function handlePointerDown(e: PointerEvent) {
     if (reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1735,7 +1824,7 @@
     </div>
   </header>
 
-  <main style={`--slide:${slideDir}`}>
+  <main id="mainScroll" bind:this={mainScrollEl} style={`--slide:${slideDir}`}>
     {#key activeTab}
       {#if activeTab === 'home'}
         <section class="page active" aria-label={t.navHome}>
@@ -1898,7 +1987,7 @@
           >
             <div class="strategy-top">
               <span class="strategy-kicker">
-                {selectedEngine === 'nexus_engine' ? 'Nexus. Native (Rust)' : t.activeStrategyKicker}
+                {t.activeStrategyKicker}
               </span>
               <span
                 class="strategy-badge"
@@ -1908,7 +1997,7 @@
               >
                 {selectedEngine === 'nexus_engine'
                   ? nativeEngineStatus?.available
-                    ? 'Hot-Reload'
+                    ? 'NexusEngine'
                     : 'WinDivert'
                   : importedProfiles.length + customStrategies.length > 0
                     ? `${importedProfiles.length + customStrategies.length} ${t.profilesCountSuffix}`
@@ -1918,18 +2007,14 @@
             <div class="strategy-row">
               <div class="strategy-title">
                 {selectedEngine === 'nexus_engine'
-                  ? (nativeEngineStatus?.strategy.name ?? 'Nexus Native: Balanced')
+                  ? nativePresetTitle(nativeEngineStatus?.strategy.preset_id)
                   : (activeProfileName ?? t.defaultProfilePlaceholder)}
               </div>
               <span class="strategy-go" aria-hidden="true">
                 <svg class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
               </span>
             </div>
-            <div class="strategy-sub">
-              {selectedEngine === 'nexus_engine'
-                ? '100% Rust DPI engine · PROCESS-NAME · Zero Flowseal / Cygwin required'
-                : t.activeStrategyHint}
-            </div>
+            <div class="strategy-sub">{t.activeStrategyHint}</div>
           </button>
 
           <button
@@ -2006,7 +2091,7 @@
               <small class:ok={backends.some((b) => b.available)}>
                 {selectedEngine === 'nexus_engine'
                   ? nativeEngineStatus?.available
-                    ? 'Rust Native'
+                    ? 'NexusEngine'
                     : t.bentoEngineMissing
                   : backends.some((b) => b.id === 'zapret2' && b.available)
                     ? t.bentoEngineReady
@@ -2236,6 +2321,15 @@
     {/key}
   </main>
 
+  <ExpressiveScrollbar
+    target={mainScrollEl}
+    controlsId="mainScroll"
+    insetTop={68}
+    insetBottom={84}
+    insetRight={2}
+    {reducedMotion}
+  />
+
   <nav aria-label="Main navigation" class="bottom" style={`--nav-index:${navIndex}`}>
     <button
       type="button"
@@ -2319,47 +2413,59 @@
     }}
   >
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
-      <div class="sheet-grabber" aria-hidden="true"></div>
-      <div class="sheet-head">
-        <h2 id="sheetTitle">
-          {#if activeSheet === 'modeChoice'}{t.sheetModeChoice}
-          {:else if activeSheet === 'engines'}{t.sheetEngines}
-          {:else if activeSheet === 'doctor'}{t.sheetDoctor}
-          {:else if activeSheet === 'dns'}{t.sheetDns}
-          {:else if activeSheet === 'profiles'}{t.sheetProfiles}
-          {:else if activeSheet === 'ruleEditor'}{editingRuleIndex === null ? t.sheetRuleNew : t.sheetRuleEdit}
-          {:else if activeSheet === 'serviceDetail'}{t.sheetServiceCheck}: {selectedService?.service_id ?? ''}
-          {:else if activeSheet === 'log'}{t.sheetLogs}
-          {:else if activeSheet === 'history'}{t.sheetHistory}
-          {:else if activeSheet === 'explain'}{t.sheetExplain}
-          {:else if activeSheet === 'advanced'}{t.sheetAdvanced}
-          {:else if activeSheet === 'hybridChecker'}{t.sheetHybrid}
-          {:else if activeSheet === 'gamingGuard'}{t.sheetGaming}
-          {:else if activeSheet === 'studio'}{t.sheetStudio}
-          {:else if activeSheet === 'packetLab'}{t.sheetPacketLab}
-          {:else if activeSheet === 'memory'}{t.sheetMemory}
-          {:else if activeSheet === 'radar'}{t.sheetRadar}
-          {:else if activeSheet === 'plugins'}{t.sheetPlugins}
-          {:else if activeSheet === 'generator'}{t.sheetGenerator}
-          {:else if activeSheet === 'tgws'}{t.sheetTgWs}
-          {:else if activeSheet === 'clashImport'}{t.sheetClashImport}
-          {:else if activeSheet === 'coreUpdate'}{t.sheetCoreUpdate}
-          {:else if activeSheet === 'language'}{t.sheetLanguage}
-          {:else if activeSheet === 'tour'}{tourSteps[tourStep].title}
-          {:else if activeSheet === 'apiConfig'}{t.sheetApiConfig}
-          {:else}{t.sheetAbout}{/if}
-        </h2>
-        <button
-          type="button"
-          class="sheet-close"
-          aria-label={t.close}
-          onclick={() => (activeSheet = null)}
-        >
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6 18 18M18 6 6 18" />
-          </svg>
-        </button>
+      <div class="sheet-top" class:scrolled={sheetScrolled}>
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="sheetTitle">
+            {#if activeSheet === 'modeChoice'}{t.sheetModeChoice}
+            {:else if activeSheet === 'engines'}{t.sheetEngines}
+            {:else if activeSheet === 'doctor'}{t.sheetDoctor}
+            {:else if activeSheet === 'dns'}{t.sheetDns}
+            {:else if activeSheet === 'profiles'}{t.sheetProfiles}
+            {:else if activeSheet === 'ruleEditor'}{editingRuleIndex === null ? t.sheetRuleNew : t.sheetRuleEdit}
+            {:else if activeSheet === 'serviceDetail'}{t.sheetServiceCheck}: {selectedService?.service_id ?? ''}
+            {:else if activeSheet === 'log'}{t.sheetLogs}
+            {:else if activeSheet === 'history'}{t.sheetHistory}
+            {:else if activeSheet === 'explain'}{t.sheetExplain}
+            {:else if activeSheet === 'advanced'}{t.sheetAdvanced}
+            {:else if activeSheet === 'hybridChecker'}{t.sheetHybrid}
+            {:else if activeSheet === 'gamingGuard'}{t.sheetGaming}
+            {:else if activeSheet === 'studio'}{t.sheetStudio}
+            {:else if activeSheet === 'packetLab'}{t.sheetPacketLab}
+            {:else if activeSheet === 'memory'}{t.sheetMemory}
+            {:else if activeSheet === 'radar'}{t.sheetRadar}
+            {:else if activeSheet === 'plugins'}{t.sheetPlugins}
+            {:else if activeSheet === 'generator'}{t.sheetGenerator}
+            {:else if activeSheet === 'tgws'}{t.sheetTgWs}
+            {:else if activeSheet === 'clashImport'}{t.sheetClashImport}
+            {:else if activeSheet === 'coreUpdate'}{t.sheetCoreUpdate}
+            {:else if activeSheet === 'language'}{t.sheetLanguage}
+            {:else if activeSheet === 'tour'}{tourSteps[tourStep].title}
+            {:else if activeSheet === 'apiConfig'}{t.sheetApiConfig}
+            {:else}{t.sheetAbout}{/if}
+          </h2>
+          <button
+            type="button"
+            class="sheet-close"
+            aria-label={t.close}
+            onclick={() => (activeSheet = null)}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6 18 18M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      <div class="sheet-body-wrap">
+        <div
+          id="sheetScroll"
+          class="sheet-scroll"
+          bind:this={sheetScrollEl}
+          onscroll={(e) => {
+            sheetScrolled = (e.currentTarget as HTMLDivElement).scrollTop > 4;
+          }}
+        >
 
       {#if activeSheet === 'modeChoice'}
         <p class="sheet-note">{s.modeChoiceNote}</p>
@@ -2720,7 +2826,7 @@
               </span>
             </div>
             <strong>NexusEngine</strong>
-            <small>Rust · Hot-Reload · Apps</small>
+            <small>{t.enginesNativeSub}</small>
           </button>
 
           <button
@@ -2740,11 +2846,11 @@
                 </svg>
               </span>
               <span class="eng-pill" class:ok={zapretReady}>
-                {zapretReady ? (zapretBackendMeta?.version ?? s.verified) : 'Optional'}
+                {zapretReady ? (zapretBackendMeta?.version ?? s.verified) : t.bentoEngineMissing}
               </span>
             </div>
             <strong>Zapret2</strong>
-            <small>Flowseal 2.0.0 · winws2</small>
+            <small>Flowseal 2.0.0</small>
           </button>
         </div>
 
@@ -2802,47 +2908,63 @@
           </div>
 
           <div class="section-head"><b>{t.enginesPresetTitle}</b></div>
+          {@const activePresetId = nativeEngineStatus.strategy.preset_id ?? 'balanced'}
           <div class="eng-presets" role="group" aria-label={t.enginesPresetTitle}>
-            <button
-              type="button"
-              class="eng-preset"
-              class:active={nativeEngineStatus.strategy.tls_method === 'multidisorder'}
-              disabled={nativeEngineBusy}
-              onclick={() => void applyNativePreset('balanced')}
+            {#each nativePresets as p (p.id)}
+              <button
+                type="button"
+                class="eng-preset"
+                class:active={activePresetId === p.id}
+                disabled={nativeEngineBusy}
+                onclick={() => void applyNativePreset(p.id)}
+              >
+                <strong>{p.title}</strong>
+                <small>{p.sub}</small>
+              </button>
+            {/each}
+          </div>
+
+          {@const activeMaskSni = nativeEngineStatus.strategy.fake_sni || 'vkplay.ru'}
+          <div class="section-head"><b>{s.enginesMaskTitle}</b></div>
+          <div class="eng-mask-box">
+            <div class="eng-mask-sub">{s.enginesMaskSub}</div>
+            <div class="eng-mask-chips" role="group" aria-label={s.enginesMaskTitle}>
+              {#each MASK_SNI_CHIPS as dom (dom)}
+                <button
+                  type="button"
+                  class="eng-mask-chip"
+                  class:active={activeMaskSni.toLowerCase() === dom}
+                  disabled={nativeEngineBusy}
+                  onclick={() => void applyNativeMask(dom)}
+                >
+                  {dom}
+                </button>
+              {/each}
+            </div>
+            <form
+              class="eng-mask-form"
+              onsubmit={(e) => {
+                e.preventDefault();
+                void applyNativeMask(customMaskSniInput);
+              }}
             >
-              <strong>{s.genPresetBalanced}</strong>
-              <small>Multidisorder · QUIC drop</small>
-            </button>
-            <button
-              type="button"
-              class="eng-preset"
-              class:active={nativeEngineStatus.strategy.tls_method === 'fake_seq_multisplit'}
-              disabled={nativeEngineBusy}
-              onclick={() => void applyNativePreset('aggressive_tspu')}
-            >
-              <strong>{s.genPresetTspu}</strong>
-              <small>FakeSeq + SeqOvl</small>
-            </button>
-            <button
-              type="button"
-              class="eng-preset"
-              class:active={nativeEngineStatus.strategy.tls_method === 'host_fake_split'}
-              disabled={nativeEngineBusy}
-              onclick={() => void applyNativePreset('sni_shield')}
-            >
-              <strong>{s.genPresetSni}</strong>
-              <small>HostFake + SNI split</small>
-            </button>
-            <button
-              type="button"
-              class="eng-preset"
-              class:active={nativeEngineStatus.strategy.tls_method === 'multisplit'}
-              disabled={nativeEngineBusy}
-              onclick={() => void applyNativePreset('low_latency')}
-            >
-              <strong>{s.genPresetPing}</strong>
-              <small>Fast Multisplit</small>
-            </button>
+              <input
+                type="text"
+                class="eng-mask-input"
+                bind:value={customMaskSniInput}
+                placeholder={s.enginesMaskPlaceholder}
+                autocomplete="off"
+                spellcheck="false"
+                disabled={nativeEngineBusy}
+              />
+              <button
+                type="submit"
+                class="eng-mask-btn"
+                disabled={nativeEngineBusy || !customMaskSniInput.trim()}
+              >
+                {s.enginesMaskApply}
+              </button>
+            </form>
           </div>
         {:else if selectedEngine === 'zapret2'}
           <div class="m3-info-strip">
@@ -4343,6 +4465,16 @@
           {t.understood}
         </button>
       {/if}
+        </div>
+        <ExpressiveScrollbar
+          target={sheetScrollEl}
+          controlsId="sheetScroll"
+          insetTop={6}
+          insetBottom={18}
+          insetRight={3}
+          {reducedMotion}
+        />
+      </div>
     </div>
   </div>
 {/if}
@@ -4664,8 +4796,11 @@
     overflow-y: auto;
     overflow-x: hidden;
     padding: 68px 16px 84px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+    scrollbar-width: none;
+  }
+
+  main::-webkit-scrollbar {
+    display: none;
   }
 
   /* Primary Expressive Hero Moment: organic morphing Power control */
@@ -5329,10 +5464,47 @@
     border-radius: var(--md-sys-shape-corner-2xl);
     width: min(100%, 380px);
     max-height: 84dvh;
-    overflow: auto;
-    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
     box-shadow: var(--md-sys-elevation-floating);
     animation: sheet-in 360ms var(--md-sys-motion-spatial-default) both;
+  }
+
+  .sheet-top {
+    flex: none;
+    padding: 12px 20px 10px;
+    border-bottom: 1px solid transparent;
+    transition:
+      background-color 200ms var(--md-sys-motion-effects-default),
+      border-color 200ms var(--md-sys-motion-effects-default);
+  }
+
+  .sheet-top.scrolled {
+    background: var(--md-sys-color-surface-container);
+    border-bottom-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 72%, transparent);
+  }
+
+  .sheet-body-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sheet-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 20px 20px;
+    scrollbar-width: none;
+  }
+
+  .sheet-scroll::-webkit-scrollbar {
+    display: none;
   }
 
   @keyframes overlay-fade {
@@ -5359,7 +5531,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    margin-bottom: 0;
   }
 
   .sheet h2 {
@@ -6281,7 +6453,7 @@
     height: 4px;
     border-radius: var(--md-sys-shape-corner-full);
     background: var(--md-sys-color-outline-variant);
-    margin: -8px auto 12px;
+    margin: 0 auto 10px;
     opacity: 0.85;
   }
 
@@ -6809,6 +6981,98 @@
   .eng-preset.active small {
     color: var(--md-sys-color-on-primary-container);
     opacity: 0.84;
+  }
+
+  .eng-mask-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .eng-mask-sub {
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+    line-height: 1.35;
+  }
+
+  .eng-mask-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .eng-mask-chip {
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--md-sys-color-on-surface-variant);
+    background: var(--md-sys-color-surface-container-high);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    transition:
+      background-color 180ms var(--md-sys-motion-effects-fast),
+      border-color 180ms var(--md-sys-motion-effects-fast),
+      color 180ms var(--md-sys-motion-effects-fast);
+  }
+
+  .eng-mask-chip:hover:not(:disabled) {
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .eng-mask-chip.active {
+    background: var(--md-sys-color-secondary-container);
+    border-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .eng-mask-form {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .eng-mask-input {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 12px;
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface);
+    background: var(--md-sys-color-surface-container-lowest);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    outline: none;
+  }
+
+  .eng-mask-input:focus {
+    border-color: var(--md-sys-color-primary);
+  }
+
+  .eng-mask-btn {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-primary-container);
+    background: var(--md-sys-color-primary-container);
+    border: 1px solid transparent;
+    flex-shrink: 0;
+    transition: background-color 180ms var(--md-sys-motion-effects-fast);
+  }
+
+  .eng-mask-btn:hover:not(:disabled) {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+
+  .eng-mask-btn:disabled {
+    opacity: 0.45;
   }
 
   .m3-info-strip {
