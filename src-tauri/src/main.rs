@@ -11,6 +11,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
 mod core_download;
 
 use std::io::{BufRead, BufReader};
@@ -123,6 +124,55 @@ async fn download_and_start_core(
     }
 
     Ok(bootstrap)
+}
+
+#[tauri::command]
+fn list_addons() -> Result<addons::AddonsSnapshotDto, String> {
+    addons::list_addons_in_dir(&addons::default_addons_dir())
+}
+
+#[tauri::command]
+fn set_addon_enabled(id: String, enabled: bool) -> Result<addons::AddonsSnapshotDto, String> {
+    addons::set_addon_enabled_in_dir(&addons::default_addons_dir(), &id, enabled)
+}
+
+#[tauri::command]
+fn delete_addon(id: String) -> Result<addons::AddonsSnapshotDto, String> {
+    addons::delete_addon_in_dir(&addons::default_addons_dir(), &id)
+}
+
+#[tauri::command]
+fn open_addons_folder() -> Result<String, String> {
+    addons::open_addons_folder_os(&addons::default_addons_dir())
+}
+
+#[tauri::command]
+async fn fetch_addon_marketplace(
+    repo: Option<String>,
+) -> Result<addons::MarketplaceCatalogDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        addons::fetch_marketplace_catalog(&addons::default_addons_dir(), repo.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Marketplace task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn install_marketplace_addon(
+    repo: Option<String>,
+    file: String,
+    sha256: Option<String>,
+) -> Result<addons::AddonsSnapshotDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        addons::install_marketplace_addon_in_dir(
+            &addons::default_addons_dir(),
+            repo.as_deref(),
+            &file,
+            sha256.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Install addon task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -411,6 +461,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_api_bootstrap,
             download_and_start_core,
+            list_addons,
+            set_addon_enabled,
+            delete_addon,
+            open_addons_folder,
+            fetch_addon_marketplace,
+            install_marketplace_addon,
             window_minimize,
             window_close,
             window_start_dragging,

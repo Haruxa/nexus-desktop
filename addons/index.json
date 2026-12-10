@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "addons": [
+    {
+      "id": "aurora-glass",
+      "name": "Aurora Glass UI",
+      "version": "1.0.0",
+      "author": "Nexus Team",
+      "category": "visual",
+      "description": "Atmospheric accent-reactive aurora backdrop, frosted specular borders, pulsing connected halo, and a 3-level intensity toggle in the top bar.",
+      "permissions": ["ui:css", "ui:actions", "storage"],
+      "file": "addons/aurora-glass.nexus"
+    },
+    {
+      "id": "quick-ops-hud",
+      "name": "Live Ops HUD",
+      "version": "1.0.0",
+      "author": "Nexus Team",
+      "category": "functional",
+      "description": "Adds a live telemetry HUD on Home (packets/s, active flows, SNI mask, ping badges) with 1-click SNI rotation, TLS ping test, and instant Roblox rule button.",
+      "permissions": ["ui:widgets", "state:read", "core:strategy", "core:benchmark", "core:rules", "storage"],
+      "file": "addons/quick-ops-hud.nexus"
+    }
+  ]
+}

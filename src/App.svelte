@@ -4,8 +4,11 @@
     DEFAULT_API_BASE,
     NexusApiClient,
     NexusApiError,
+    type ActiveConnectionDto,
     type AppLogEntryDto,
+    type AutoSelectCandidateDto,
     type BackendStatusDto,
+    type BenchmarkSiteDto,
     type BinaryHashCheckDto,
     type ClashImportReportDto,
     type CompiledGamingGuardDto,
@@ -52,10 +55,24 @@
   } from './lib/presentation';
   import { TOUR_STORAGE_KEY, clampTourStep, getTourSteps } from './lib/tour';
   import ExpressiveScrollbar from './lib/ExpressiveScrollbar.svelte';
+  import {
+    AddonRuntime,
+    type AddonHostState,
+    type AddonsSnapshotDto,
+    type InstalledAddonDto,
+    type MarketplaceAddonEntryDto,
+    type MarketplaceCatalogDto,
+  } from './lib/addonRuntime';
 
   type TabId = 'home' | 'routing' | 'settings';
+  type AccentId = 'sakura' | 'ocean' | 'emerald' | 'amber' | 'violet' | 'mono';
   type SheetId =
     | null
+    | 'theme'
+    | 'connections'
+    | 'addons'
+    | 'marketplace'
+    | 'autoTune'
     | 'modeChoice'
     | 'engines'
     | 'doctor'
@@ -83,6 +100,37 @@
     | 'coreUpdate'
     | 'language';
 
+  const THEME_MODE_STORAGE_KEY = 'nexus.theme.mode.v1';
+  const THEME_ACCENT_STORAGE_KEY = 'nexus.theme.accent.v1';
+  const REDUCED_MOTION_STORAGE_KEY = 'nexus.motion.reduced.v1';
+  const VALID_ACCENTS: readonly AccentId[] = ['sakura', 'ocean', 'emerald', 'amber', 'violet', 'mono'];
+
+  function detectInitialThemeLight(): boolean {
+    try {
+      return localStorage.getItem(THEME_MODE_STORAGE_KEY) === 'light';
+    } catch {
+      return false;
+    }
+  }
+
+  function detectInitialAccent(): AccentId {
+    try {
+      const saved = localStorage.getItem(THEME_ACCENT_STORAGE_KEY) as AccentId | null;
+      if (saved && VALID_ACCENTS.includes(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'sakura';
+  }
+
+  function detectInitialReducedMotion(): boolean {
+    try {
+      return localStorage.getItem(REDUCED_MOTION_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
   interface LogItem {
     time: string;
     level: 'INFO' | 'WARN' | 'ERR';
@@ -96,12 +144,28 @@
   let mainScrollEl = $state<HTMLElement | null>(null);
   let sheetScrollEl = $state<HTMLDivElement | null>(null);
   let sheetScrolled = $state(false);
-  let themeLight = $state(false);
-  let reducedMotion = $state(false);
+  let themeLight = $state(detectInitialThemeLight());
+  let themeAccent = $state<AccentId>(detectInitialAccent());
+  let reducedMotion = $state(detectInitialReducedMotion());
   let lang = $state<Locale>(detectInitialLocale());
   const t = $derived(TRANSLATIONS[lang]);
   const s = $derived(SHEET_TRANSLATIONS[lang]);
   const tourSteps = $derived(getTourSteps(lang));
+
+  const accentPalettes = $derived<
+    Array<{ id: AccentId; label: string; darkPrimary: string; darkSurface: string; lightPrimary: string; lightSurface: string }>
+  >([
+    { id: 'sakura', label: t.accentSakura, darkPrimary: '#ffb0cf', darkSurface: '#2f282d', lightPrimary: '#9c3b68', lightSurface: '#ffd9e6' },
+    { id: 'ocean', label: t.accentOcean, darkPrimary: '#99cbff', darkSurface: '#272d35', lightPrimary: '#00629e', lightSurface: '#cfe5ff' },
+    { id: 'emerald', label: t.accentEmerald, darkPrimary: '#84d9ad', darkSurface: '#272f2a', lightPrimary: '#146c43', lightSurface: '#a5f6ca' },
+    { id: 'amber', label: t.accentAmber, darkPrimary: '#f6be70', darkSurface: '#312a23', lightPrimary: '#8c5000', lightSurface: '#ffddb2' },
+    { id: 'violet', label: t.accentViolet, darkPrimary: '#cbbdff', darkSurface: '#2d2936', lightPrimary: '#6049a6', lightSurface: '#e8deff' },
+    { id: 'mono', label: t.accentMono, darkPrimary: '#d8d8e0', darkSurface: '#2b2b30', lightPrimary: '#3b3c42', lightSurface: '#e2e2ea' },
+  ]);
+
+  function accentLabel(id: AccentId): string {
+    return accentPalettes.find((p) => p.id === id)?.label ?? t.accentSakura;
+  }
 
   function setLanguage(next: Locale) {
     lang = next;
@@ -174,7 +238,7 @@
     } catch {
       // ignore storage errors
     }
-    notify(next === 'nexus_engine' ? 'Nexus. Native (Rust)' : 'Zapret2 (v1.0.7)');
+    notify(next === 'nexus_engine' ? 'NexusEngine (Rust)' : 'Zapret2 (v1.0.7)');
   }
 
   const nativePresets = $derived([
@@ -319,16 +383,284 @@
   let importingProfiles = $state(false);
   let autoSyncedOnce = $state(false);
 
-  // Rule editor & Explain state (Mihomo/Clash-style declarative rules for Zapret2)
+  // Rule editor & Explain state (Full Mihomo/Clash 9-type rules for NexusEngine & Zapret2)
+  type RuleMatchType =
+    | 'domain'
+    | 'domain_exact'
+    | 'domain_keyword'
+    | 'app'
+    | 'ip_cidr'
+    | 'port'
+    | 'protocol'
+    | 'geosite'
+    | 'geoip';
+  const GEOSITE_OPTIONS = [
+    'youtube',
+    'discord',
+    'telegram',
+    'roblox',
+    'openai',
+    'github',
+    'steam',
+    'twitch',
+    'ru',
+    'ads',
+  ] as const;
+  const GEOIP_OPTIONS = ['lan', 'telegram', 'discord', 'cloudflare'] as const;
+
   let editingRuleIndex = $state<number | null>(null);
-  let ruleMatchType = $state<'domain' | 'ip_cidr' | 'port'>('domain');
+  let ruleMatchType = $state<RuleMatchType>('domain');
   let ruleDomain = $state('');
+  let ruleDomainExact = $state('');
+  let ruleDomainKeyword = $state('');
   let ruleIpCidr = $state('');
+  let ruleApp = $state('');
   let rulePort = $state('');
+  let ruleProtocol = $state<'tcp' | 'udp'>('udp');
+  let ruleGeosite = $state<string>('youtube');
+  let ruleGeoip = $state<string>('lan');
   let ruleAction = $state<RuleAction>('zapret2');
   let explainDomain = $state('youtube.com');
+  let explainApp = $state('');
   let explainPort = $state(443);
   let explainResult = $state<RuleExplanationDto | null>(null);
+
+  // Live Connections Monitor state
+  let liveConnections = $state<ActiveConnectionDto[]>([]);
+  let liveConnectionsTotal = $state(0);
+  let connSearch = $state('');
+  let connFilter = $state<'all' | 'zapret2' | 'direct' | 'block' | 'udp' | 'tcp'>('all');
+  let connPaused = $state(false);
+  let connLoading = $state(false);
+
+  const filteredConnections = $derived.by(() => {
+    const q = connSearch.trim().toLowerCase();
+    return liveConnections.filter((c) => {
+      if (connFilter === 'zapret2' && c.action !== 'zapret2') return false;
+      if (connFilter === 'direct' && c.action !== 'direct') return false;
+      if (connFilter === 'block' && c.action !== 'block') return false;
+      if (connFilter === 'udp' && c.proto !== 'udp') return false;
+      if (connFilter === 'tcp' && c.proto !== 'tcp') return false;
+      if (!q) return true;
+      return (
+        (c.host?.toLowerCase().includes(q) ?? false) ||
+        (c.process?.toLowerCase().includes(q) ?? false) ||
+        c.dst_ip.toLowerCase().includes(q) ||
+        String(c.dst_port).includes(q) ||
+        (c.matched_rule_id?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  });
+
+  // Auto-Tune & Latency Benchmark state
+  let benchmarkResults = $state<BenchmarkSiteDto[]>([]);
+  let benchmarkBusy = $state(false);
+  let autoSelectBusy = $state(false);
+  let autoSelectCandidates = $state<AutoSelectCandidateDto[]>([]);
+  let autoSelectWinner = $state<string | null>(null);
+
+  // .nexus Addons & Marketplace state
+  let installedAddons = $state<InstalledAddonDto[]>([]);
+  let addonsDir = $state('');
+  let addonsWarnings = $state<string[]>([]);
+  let addonsBusy = $state(false);
+  let marketplaceRepoInput = $state('Haruxa/nexus-addons');
+  let marketplaceItems = $state<MarketplaceAddonEntryDto[]>([]);
+  let marketplaceLoading = $state(false);
+  let marketplaceError = $state<string | null>(null);
+  let addonUiTick = $state(0);
+
+  function buildAddonHostState(): AddonHostState {
+    return {
+      connected,
+      coreState,
+      selectedEngine,
+      presetId: nativeEngineStatus?.strategy.preset_id ?? 'balanced',
+      fakeSni: nativeEngineStatus?.strategy.fake_sni ?? 'vkplay.ru',
+      mode: currentMode,
+      rulesCount: currentRules.length,
+      activeFlows: nativeEngineStatus?.stats.active_flows ?? 0,
+      services,
+      stats: nativeEngineStatus?.stats ?? null,
+      themeLight,
+      themeAccent,
+      lang,
+    };
+  }
+
+  const addonRuntime = new AddonRuntime({
+    getState: () => buildAddonHostState(),
+    toast: (msg) => notify(msg),
+    setTheme: ({ light, accent }) => {
+      if (typeof light === 'boolean') setThemeMode(light);
+      if (accent && VALID_ACCENTS.includes(accent as AccentId)) {
+        setThemeAccent(accent as AccentId);
+      }
+    },
+    togglePower: async () => {
+      await togglePower();
+    },
+    setStrategy: async (presetId) => {
+      await applyNativePreset(presetId);
+    },
+    setMaskSni: async (domain) => {
+      await applyNativeMask(domain);
+    },
+    probeHealth: async () => {
+      await runHealthProbe();
+    },
+    runBenchmark: async () => {
+      if (!connected) return [];
+      const resp = await makeClient().runHealthBenchmark();
+      benchmarkResults = resp.results;
+      return resp.results;
+    },
+    getConnections: async () => {
+      if (!connected) return [];
+      const resp = await makeClient().getEngineConnections();
+      return resp.connections;
+    },
+    addRule: async (rule) => {
+      return commitConfigChange((cfg) => {
+        if (!cfg.rules.entries.some((r) => r.id === rule.id)) {
+          cfg.rules.entries.push(rule);
+        }
+      }, `addon rule ${rule.id}`);
+    },
+    onUiChange: () => {
+      addonUiTick += 1;
+    },
+  });
+
+  const enabledAddonsCount = $derived(installedAddons.filter((a) => a.enabled).length);
+  const topbarAddonButtons = $derived.by(() => {
+    void addonUiTick;
+    return addonRuntime.getButtons('topbar');
+  });
+  const homeAddonButtons = $derived.by(() => {
+    void addonUiTick;
+    return addonRuntime.getButtons('home');
+  });
+  const homeAddonWidgets = $derived.by(() => {
+    void addonUiTick;
+    return addonRuntime.getWidgets('home');
+  });
+  const rulesAddonButtons = $derived.by(() => {
+    void addonUiTick;
+    return addonRuntime.getButtons('rules');
+  });
+  const rulesAddonWidgets = $derived.by(() => {
+    void addonUiTick;
+    return addonRuntime.getWidgets('rules');
+  });
+
+  $effect(() => {
+    const snap = buildAddonHostState();
+    addonRuntime.notifyState(snap);
+  });
+
+  function applyAddonsSnapshot(snap: AddonsSnapshotDto) {
+    installedAddons = snap.addons;
+    addonsDir = snap.addons_dir;
+    addonsWarnings = snap.warnings ?? [];
+    if (snap.marketplace_repo) {
+      marketplaceRepoInput = snap.marketplace_repo;
+    }
+    addonRuntime.syncAddons(snap.addons);
+  }
+
+  async function loadInstalledAddons() {
+    const invoke = getTauriInvoke();
+    if (!invoke) return;
+    try {
+      const snap = await invoke<AddonsSnapshotDto>('list_addons');
+      applyAddonsSnapshot(snap);
+    } catch (err) {
+      pushLog('WARN', `Addons load: ${String(err)}`);
+    }
+  }
+
+  async function toggleAddonEnabled(addon: InstalledAddonDto) {
+    const invoke = getTauriInvoke();
+    if (!invoke || addonsBusy) return;
+    addonsBusy = true;
+    try {
+      const snap = await invoke<AddonsSnapshotDto>('set_addon_enabled', {
+        id: addon.id,
+        enabled: !addon.enabled,
+      });
+      applyAddonsSnapshot(snap);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      addonsBusy = false;
+    }
+  }
+
+  async function removeInstalledAddon(id: string) {
+    const invoke = getTauriInvoke();
+    if (!invoke || addonsBusy) return;
+    addonsBusy = true;
+    try {
+      const snap = await invoke<AddonsSnapshotDto>('delete_addon', { id });
+      applyAddonsSnapshot(snap);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      addonsBusy = false;
+    }
+  }
+
+  async function openAddonsFolder() {
+    const invoke = getTauriInvoke();
+    if (!invoke) {
+      notify(addonsDir || '%LOCALAPPDATA%\\NexusCore\\addons');
+      return;
+    }
+    try {
+      await invoke<string>('open_addons_folder');
+    } catch (err) {
+      notify(String(err));
+    }
+  }
+
+  async function loadMarketplaceCatalog() {
+    const invoke = getTauriInvoke();
+    if (!invoke) return;
+    marketplaceLoading = true;
+    marketplaceError = null;
+    try {
+      const cat = await invoke<MarketplaceCatalogDto>('fetch_addon_marketplace', {
+        repo: marketplaceRepoInput.trim() || null,
+      });
+      marketplaceRepoInput = cat.repo;
+      marketplaceItems = cat.items;
+    } catch (err) {
+      marketplaceError = String(err);
+      marketplaceItems = [];
+    } finally {
+      marketplaceLoading = false;
+    }
+  }
+
+  async function installFromMarketplace(item: MarketplaceAddonEntryDto) {
+    const invoke = getTauriInvoke();
+    if (!invoke || addonsBusy) return;
+    addonsBusy = true;
+    try {
+      const snap = await invoke<AddonsSnapshotDto>('install_marketplace_addon', {
+        repo: marketplaceRepoInput.trim() || null,
+        file: item.file,
+        sha256: item.sha256 ?? null,
+      });
+      applyAddonsSnapshot(snap);
+      notify(`${item.name} (${s.addonsMarketInstalledTag})`);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      addonsBusy = false;
+    }
+  }
 
   // Live Health probe state
   let probingHealth = $state(false);
@@ -594,9 +926,9 @@
       notify('Нет связи с локальным ядром');
       return false;
     }
-    const draft = structuredClone(configSnap.config);
-    mutator(draft);
     try {
+      const draft = structuredClone($state.snapshot(configSnap.config));
+      mutator(draft);
       const updated = await makeClient().putConfig(configSnap.revision, draft, note);
       configSnap = updated;
       pushLog('INFO', `Конфигурация сохранена (рев. #${updated.revision}): ${note}`);
@@ -607,6 +939,73 @@
       notify(msg);
       await refreshStatus();
       return false;
+    }
+  }
+
+  async function loadConnections() {
+    if (!connected) return;
+    connLoading = true;
+    try {
+      const resp = await makeClient().getEngineConnections();
+      liveConnections = resp.connections;
+      liveConnectionsTotal = resp.total_flows;
+    } catch {
+      // ignore transient polling errors
+    } finally {
+      connLoading = false;
+    }
+  }
+
+  async function clearConnectionsList() {
+    if (!connected) return;
+    try {
+      await makeClient().clearEngineConnections();
+      liveConnections = [];
+      liveConnectionsTotal = 0;
+    } catch (err) {
+      notify(err instanceof NexusApiError ? err.message : String(err));
+    }
+  }
+
+  async function runSiteBenchmark() {
+    if (!connected || benchmarkBusy) return;
+    benchmarkBusy = true;
+    try {
+      const resp = await makeClient().runHealthBenchmark();
+      benchmarkResults = resp.results;
+    } catch (err) {
+      notify(err instanceof NexusApiError ? err.message : String(err));
+    } finally {
+      benchmarkBusy = false;
+    }
+  }
+
+  async function runAutoSelectStrategy(forceAll = true) {
+    if (!connected || autoSelectBusy) return;
+    if (coreState !== 'running' || selectedEngine !== 'nexus_engine') {
+      notify(s.autoTuneNeedRunning);
+      return;
+    }
+    autoSelectBusy = true;
+    try {
+      const resp = await makeClient().autoSelectStrategy(forceAll);
+      nativeEngineStatus = resp.engine;
+      autoSelectCandidates = resp.candidates;
+      autoSelectWinner = resp.selected_preset;
+      try {
+        localStorage.setItem(PRESET_STORAGE_KEY, resp.selected_preset);
+      } catch {
+        // ignore storage errors
+      }
+      notify(`${s.autoTuneApplied} ${nativePresetTitle(resp.selected_preset)}`);
+      void runHealthProbe();
+      if (activeSheet === 'autoTune') {
+        void runSiteBenchmark();
+      }
+    } catch (err) {
+      notify(err instanceof NexusApiError ? err.message : String(err));
+    } finally {
+      autoSelectBusy = false;
     }
   }
 
@@ -626,8 +1025,11 @@
       `mode -> ${mode}`,
     );
     if (ok) {
-      notify(`Режим: ${modeTitle(mode)}`);
+      notify(modeTitle(mode));
       if (activeSheet === 'modeChoice') activeSheet = null;
+      if (mode === 'smart' && coreState === 'running' && selectedEngine === 'nexus_engine') {
+        void runAutoSelectStrategy(false);
+      }
     }
   }
 
@@ -994,13 +1396,89 @@
     }
   }
 
-  function openNewRuleSheet() {
+  function openNewRuleSheet(initialType: RuleMatchType = 'domain') {
     editingRuleIndex = null;
-    ruleMatchType = 'domain';
+    ruleMatchType = initialType;
     ruleDomain = '';
+    ruleDomainExact = '';
+    ruleDomainKeyword = '';
     ruleIpCidr = '';
+    ruleApp = '';
     rulePort = '';
+    ruleProtocol = 'udp';
+    ruleGeosite = 'youtube';
+    ruleGeoip = 'lan';
     ruleAction = 'zapret2';
+    activeSheet = 'ruleEditor';
+  }
+
+  async function cycleDefaultRuleAction() {
+    const order: RuleAction[] = ['direct', 'zapret2', 'block'];
+    const idx = order.indexOf(defaultAction);
+    const next = order[(idx + 1) % order.length];
+    const ok = await commitConfigChange(
+      (cfg) => {
+        cfg.rules.default = next;
+      },
+      `rules.default -> ${next}`,
+    );
+    if (ok) {
+      notify(`MATCH: ${actionLabel(next)}`);
+    }
+  }
+
+  async function copyCurrentRulesAsYaml() {
+    const mapAction = (a: RuleAction) =>
+      a === 'direct' ? 'DIRECT' : a === 'block' ? 'REJECT' : 'PROXY';
+    const lines = ['rules:'];
+    for (const r of currentRules) {
+      const kind = ruleKindTag(r);
+      const val =
+        r.app ??
+        r.domain_exact ??
+        r.domain_keyword ??
+        r.geosite ??
+        r.geoip ??
+        r.domain ??
+        r.ip_cidr ??
+        r.protocol?.toUpperCase() ??
+        (r.port ? String(r.port) : '');
+      if (val) {
+        lines.push(`  - ${kind},${val},${mapAction(r.action)}`);
+      }
+    }
+    lines.push(`  - MATCH,${mapAction(defaultAction)}`);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      notify(t.clashExportCopied);
+    } catch {
+      clashYamlText = lines.join('\n');
+    }
+  }
+
+  function openRuleFromConnection(conn: ActiveConnectionDto) {
+    editingRuleIndex = null;
+    ruleDomain = '';
+    ruleDomainExact = '';
+    ruleDomainKeyword = '';
+    ruleIpCidr = '';
+    ruleApp = '';
+    rulePort = '';
+    ruleProtocol = conn.proto === 'udp' ? 'udp' : 'tcp';
+    ruleGeosite = 'youtube';
+    ruleGeoip = 'lan';
+    if (conn.host) {
+      ruleMatchType = 'domain';
+      ruleDomain = conn.host;
+    } else if (conn.process) {
+      ruleMatchType = 'app';
+      ruleApp = conn.process;
+    } else {
+      ruleMatchType = 'ip_cidr';
+      ruleIpCidr = conn.dst_ip.includes(':') ? `${conn.dst_ip}/128` : `${conn.dst_ip}/32`;
+      rulePort = String(conn.dst_port);
+    }
+    ruleAction = conn.action === 'zapret2' ? 'direct' : 'zapret2';
     activeSheet = 'ruleEditor';
   }
 
@@ -1009,23 +1487,51 @@
     if (!rule) return;
     editingRuleIndex = index;
     ruleDomain = rule.domain ?? '';
+    ruleDomainExact = rule.domain_exact ?? '';
+    ruleDomainKeyword = rule.domain_keyword ?? '';
     ruleIpCidr = rule.ip_cidr ?? '';
+    ruleApp = rule.app ?? '';
     rulePort = rule.port ? String(rule.port) : '';
-    ruleMatchType = rule.ip_cidr ? 'ip_cidr' : rule.domain ? 'domain' : 'port';
+    ruleProtocol = rule.protocol === 'tcp' ? 'tcp' : 'udp';
+    ruleGeosite = rule.geosite ?? 'youtube';
+    ruleGeoip = rule.geoip ?? 'lan';
+    ruleMatchType = rule.app
+      ? 'app'
+      : rule.domain_exact
+        ? 'domain_exact'
+        : rule.domain_keyword
+          ? 'domain_keyword'
+          : rule.geosite
+            ? 'geosite'
+            : rule.geoip
+              ? 'geoip'
+              : rule.ip_cidr
+                ? 'ip_cidr'
+                : rule.domain
+                  ? 'domain'
+                  : rule.protocol
+                    ? 'protocol'
+                    : 'port';
     ruleAction = rule.action === 'mihomo' ? 'zapret2' : rule.action;
     activeSheet = 'ruleEditor';
   }
 
   async function saveRule() {
     const dom = ruleMatchType === 'domain' ? ruleDomain.trim() : '';
+    const domExact = ruleMatchType === 'domain_exact' ? ruleDomainExact.trim() : '';
+    const domKw = ruleMatchType === 'domain_keyword' ? ruleDomainKeyword.trim() : '';
     const cidr = ruleMatchType === 'ip_cidr' ? ruleIpCidr.trim() : '';
+    const appName = ruleMatchType === 'app' ? ruleApp.trim() : '';
+    const geositeVal = ruleMatchType === 'geosite' ? ruleGeosite.trim() : '';
+    const geoipVal = ruleMatchType === 'geoip' ? ruleGeoip.trim() : '';
+    const protoVal = ruleMatchType === 'protocol' ? ruleProtocol : null;
     const portNum = rulePort.trim() ? Number(rulePort.trim()) : null;
-    if (!dom && !cidr && !portNum) {
-      notify('Укажите домен, IP-подсеть или порт');
+    if (!dom && !domExact && !domKw && !cidr && !appName && !geositeVal && !geoipVal && !protoVal && !portNum) {
+      notify(s.ruleNeedTarget);
       return;
     }
     if (portNum !== null && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)) {
-      notify('Порт должен быть от 1 до 65535');
+      notify(s.ruleBadPort);
       return;
     }
 
@@ -1036,10 +1542,14 @@
           : `rule-${Date.now().toString(36)}`,
       action: ruleAction,
       domain: dom || null,
+      domain_exact: domExact || null,
+      domain_keyword: domKw || null,
       ip_cidr: cidr || null,
       port: portNum,
-      protocol: null,
-      app: null,
+      protocol: protoVal,
+      app: appName || null,
+      geosite: geositeVal || null,
+      geoip: geoipVal || null,
     };
 
     const ok = await commitConfigChange(
@@ -1050,24 +1560,41 @@
           cfg.rules.entries[editingRuleIndex] = entry;
         }
       },
-      editingRuleIndex === null ? `add rule ${dom || cidr || portNum}` : `edit rule ${entry.id}`,
+      editingRuleIndex === null
+        ? `add rule ${appName || dom || domExact || domKw || geositeVal || geoipVal || cidr || protoVal || portNum}`
+        : `edit rule ${entry.id}`,
     );
     if (ok) {
-      notify('Правило сохранено');
+      notify(s.ruleSaved);
       activeSheet = null;
     }
   }
 
   function ruleKindTag(rule: RuleEntryDto): string {
     if (rule.app) return 'PROCESS-NAME';
+    if (rule.domain_exact) return 'DOMAIN';
+    if (rule.domain_keyword) return 'DOMAIN-KEYWORD';
+    if (rule.geosite) return 'GEOSITE';
+    if (rule.geoip) return 'GEOIP';
     if (rule.domain) return 'DOMAIN-SUFFIX';
     if (rule.ip_cidr) return 'IP-CIDR';
+    if (rule.protocol) return 'NETWORK';
     if (rule.port) return 'DST-PORT';
     return 'RULE';
   }
 
   function ruleTargetText(rule: RuleEntryDto): string {
-    return rule.app ?? rule.domain ?? rule.ip_cidr ?? (rule.port ? `:${rule.port}` : rule.id);
+    return (
+      rule.app ??
+      rule.domain_exact ??
+      rule.domain_keyword ??
+      rule.geosite ??
+      rule.geoip ??
+      rule.domain ??
+      rule.ip_cidr ??
+      rule.protocol?.toUpperCase() ??
+      (rule.port ? `:${rule.port}` : rule.id)
+    );
   }
 
   async function deleteRule() {
@@ -1080,7 +1607,7 @@
       `delete rule #${idx}`,
     );
     if (ok) {
-      notify('Правило удалено');
+      notify(s.ruleDeleted);
       activeSheet = null;
     }
   }
@@ -1272,6 +1799,7 @@
     try {
       explainResult = await makeClient().explainRule({
         domain: explainDomain.trim() || undefined,
+        app: explainApp.trim() || undefined,
         port: Number(explainPort) || undefined,
         protocol: 'tcp',
       });
@@ -1586,14 +2114,43 @@
     }
   }
 
-  function toggleTheme() {
-    themeLight = !themeLight;
-    document.body.classList.toggle('light', themeLight);
+  function applyThemeDom(light: boolean, accent: AccentId) {
+    document.body.classList.toggle('light', light);
+    if (accent === 'sakura') {
+      delete document.documentElement.dataset.accent;
+    } else {
+      document.documentElement.dataset.accent = accent;
+    }
+  }
+
+  function setThemeMode(light: boolean) {
+    themeLight = light;
+    applyThemeDom(themeLight, themeAccent);
+    try {
+      localStorage.setItem(THEME_MODE_STORAGE_KEY, light ? 'light' : 'dark');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function setThemeAccent(accent: AccentId) {
+    themeAccent = accent;
+    applyThemeDom(themeLight, themeAccent);
+    try {
+      localStorage.setItem(THEME_ACCENT_STORAGE_KEY, accent);
+    } catch {
+      // ignore storage errors
+    }
   }
 
   function toggleReducedMotion() {
     reducedMotion = !reducedMotion;
     document.body.classList.toggle('reduced-motion', reducedMotion);
+    try {
+      localStorage.setItem(REDUCED_MOTION_STORAGE_KEY, reducedMotion ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
   }
 
   function startTour() {
@@ -1760,6 +2317,8 @@
 
   onMount(() => {
     document.documentElement.lang = lang;
+    applyThemeDom(themeLight, themeAccent);
+    document.body.classList.toggle('reduced-motion', reducedMotion);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('keydown', handleKeydown);
     document.addEventListener('pointerdown', handlePointerDown);
@@ -1771,12 +2330,18 @@
     } catch {
       // ignore storage access errors
     }
-    void bootstrapFromTauri().then(() => refreshStatus());
+    void bootstrapFromTauri().then(() => {
+      void refreshStatus();
+      void loadInstalledAddons();
+    });
     pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible' && apiToken.trim()) {
         void refreshStatus();
         if (activeSheet === 'log') {
           void loadBackendLogs();
+        }
+        if (activeSheet === 'connections' && !connPaused) {
+          void loadConnections();
         }
       }
     }, 2500);
@@ -1788,6 +2353,7 @@
     document.removeEventListener('pointerdown', handlePointerDown);
     if (toastTimer) clearTimeout(toastTimer);
     if (pollTimer) clearInterval(pollTimer);
+    addonRuntime.disposeAll();
   });
 </script>
 
@@ -1800,18 +2366,31 @@
     </div>
     <div class="spacer"></div>
     <div class="top-actions">
+      {#each topbarAddonButtons as btn (`${btn.addonId}:${btn.id}`)}
+        <button
+          aria-label={btn.subtitle ?? btn.label}
+          title={btn.subtitle ?? btn.label}
+          class="iconbtn addon-top-btn"
+          type="button"
+          onclick={() => void btn.onClick()}
+        >
+          <span>{btn.label}</span>
+        </button>
+      {/each}
       <button
-        aria-label={themeLight ? t.themeToDark : t.themeToLight}
-        title={themeLight ? t.themeToDark : t.themeToLight}
+        aria-label={t.themeBtnTitle}
+        title={t.themeBtnTitle}
         class="iconbtn theme-btn"
         type="button"
-        onclick={toggleTheme}
+        onclick={() => (activeSheet = 'theme')}
       >
-        {#if themeLight}
-          <svg class="ico" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z" /></svg>
-        {:else}
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" /></svg>
-        {/if}
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 21 7.5 9 9 0 0 0 12 3Z" />
+          <circle cx="7.5" cy="10.5" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="10.5" cy="7.2" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="15" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="theme-dot" aria-hidden="true"></span>
       </button>
       <div class="win-group" role="group" aria-label="Window controls">
         <button aria-label={t.windowMin} title={t.windowMin} class="iconbtn win-min" type="button" onclick={minimizeWindow}>
@@ -1925,6 +2504,45 @@
             {/each}
           </div>
 
+          {#if homeAddonWidgets.length > 0 || homeAddonButtons.length > 0}
+            <div class="addon-slot-stack">
+              {#each homeAddonWidgets as w (`${w.addonId}:${w.id}`)}
+                <div class="nexus-addon-widget" data-addon={w.addonId}>
+                  <div class="addon-w-head">
+                    <strong>{w.title}</strong>
+                    {#if w.subtitle}<small>{w.subtitle}</small>{/if}
+                  </div>
+                  {#if w.badges.length > 0}
+                    <div class="addon-w-badges">
+                      {#each w.badges as b, bi (bi)}
+                        <span class="addon-w-badge" data-tone={b.tone ?? 'neutral'}>{b.label}</span>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if w.actions.length > 0}
+                    <div class="addon-w-actions">
+                      {#each w.actions as act, ai (ai)}
+                        <button type="button" class="addon-w-btn" onclick={() => void act.onClick()}>
+                          {act.label}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+              {#each homeAddonButtons as btn (`${btn.addonId}:${btn.id}`)}
+                <button
+                  type="button"
+                  class="pill"
+                  class:primary={btn.tone === 'primary'}
+                  onclick={() => void btn.onClick()}
+                >
+                  {btn.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
+
           <div class="home-foot" role="group" aria-label="Quick tools">
             <button class="foot-btn" type="button" onclick={() => (activeSheet = 'engines')}>
               <svg class="ico foot-ico" viewBox="0 0 24 24" aria-hidden="true">
@@ -1970,7 +2588,6 @@
               <h1>{t.rulesTitle}</h1>
               <div class="subtitle">{t.rulesSubtitle}</div>
             </div>
-            <span class="rev-pill">#{configSnap?.revision ?? '—'}</span>
           </div>
 
           <button
@@ -2083,53 +2700,105 @@
           </div>
 
           <div class="bento-grid">
-            <button class="bento-tile" type="button" onclick={() => (activeSheet = 'engines')}>
+            <button
+              class="bento-tile"
+              type="button"
+              onclick={() => {
+                activeSheet = 'connections';
+                void loadConnections();
+              }}
+            >
               <span class="bento-ico" aria-hidden="true">
-                <svg class="ico" viewBox="0 0 24 24"><rect height="12" rx="2" width="12" x="6" y="6" /><path d="M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3" /></svg>
+                <svg class="ico" viewBox="0 0 24 24"><path d="M2 12h4.5l2.5-7 5 14 2.5-7H22" /></svg>
               </span>
-              <strong>{t.bentoEngine}</strong>
-              <small class:ok={backends.some((b) => b.available)}>
-                {selectedEngine === 'nexus_engine'
-                  ? nativeEngineStatus?.available
-                    ? 'NexusEngine'
-                    : t.bentoEngineMissing
-                  : backends.some((b) => b.id === 'zapret2' && b.available)
-                    ? t.bentoEngineReady
-                    : t.bentoEngineMissing}
+              <strong>{t.bentoConnections}</strong>
+              <small class:ok={(nativeEngineStatus?.stats.active_flows ?? 0) > 0}>
+                {(nativeEngineStatus?.stats.active_flows ?? 0) > 0
+                  ? `${nativeEngineStatus?.stats.active_flows} ${t.enginesStatFlows.toLowerCase()}`
+                  : t.bentoConnectionsSub}
               </small>
-            </button>
-
-            <button class="bento-tile" type="button" onclick={() => (activeSheet = 'dns')}>
-              <span class="bento-ico" aria-hidden="true">
-                <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg>
-              </span>
-              <strong>{t.bentoDns}</strong>
-              <small>{dnsLabel(currentDns)}</small>
             </button>
 
             <button
               class="bento-tile"
               type="button"
               onclick={() => {
-                activeSheet = 'gamingGuard';
-                void runGamingGuardPreview();
+                activeSheet = 'autoTune';
+                if (benchmarkResults.length === 0) void runSiteBenchmark();
               }}
             >
               <span class="bento-ico" aria-hidden="true">
-                <svg class="ico" viewBox="0 0 24 24"><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01" /><rect height="12" rx="5" width="20" x="2" y="6" /></svg>
+                <svg class="ico" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" /></svg>
               </span>
-              <strong>{t.bentoGaming}</strong>
-              <small>{t.bentoGamingSub}</small>
+              <strong>{t.bentoAutoTune}</strong>
+              <small>{t.bentoAutoTuneSub}</small>
             </button>
 
-            <button class="bento-tile" type="button" onclick={() => (activeSheet = 'explain')}>
+            <button
+              class="bento-tile bento-wide"
+              type="button"
+              onclick={() => {
+                activeSheet = 'addons';
+                void loadInstalledAddons();
+              }}
+            >
               <span class="bento-ico" aria-hidden="true">
-                <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+                <svg class="ico" viewBox="0 0 24 24">
+                  <path d="M12 3 4 7.5 12 12l8-4.5L12 3Z" />
+                  <path d="m4 12 8 4.5 8-4.5" />
+                  <path d="m4 16.5 8 4.5 8-4.5" />
+                </svg>
               </span>
-              <strong>{t.bentoTestSite}</strong>
-              <small>{t.bentoTestSiteSub}</small>
+              <div class="spacer">
+                <strong>{t.bentoAddons}</strong>
+                <small class:ok={enabledAddonsCount > 0}>
+                  {installedAddons.length > 0
+                    ? `${enabledAddonsCount}/${installedAddons.length} · ${t.bentoAddonsSub}`
+                    : t.bentoAddonsSub}
+                </small>
+              </div>
+              <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
             </button>
           </div>
+
+          {#if rulesAddonWidgets.length > 0 || rulesAddonButtons.length > 0}
+            <div class="addon-slot-stack" style="margin-bottom:10px">
+              {#each rulesAddonWidgets as w (`${w.addonId}:${w.id}`)}
+                <div class="nexus-addon-widget" data-addon={w.addonId}>
+                  <div class="addon-w-head">
+                    <strong>{w.title}</strong>
+                    {#if w.subtitle}<small>{w.subtitle}</small>{/if}
+                  </div>
+                  {#if w.badges.length > 0}
+                    <div class="addon-w-badges">
+                      {#each w.badges as b, bi (bi)}
+                        <span class="addon-w-badge" data-tone={b.tone ?? 'neutral'}>{b.label}</span>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if w.actions.length > 0}
+                    <div class="addon-w-actions">
+                      {#each w.actions as act, ai (ai)}
+                        <button type="button" class="addon-w-btn" onclick={() => void act.onClick()}>
+                          {act.label}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+              {#each rulesAddonButtons as btn (`${btn.addonId}:${btn.id}`)}
+                <button
+                  type="button"
+                  class="pill"
+                  class:primary={btn.tone === 'primary'}
+                  onclick={() => void btn.onClick()}
+                >
+                  {btn.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
 
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
@@ -2151,7 +2820,7 @@
                 <button class="yaml-chip" type="button" onclick={openClashImportSheet}>
                   .yaml
                 </button>
-                <button class="add-chip" type="button" onclick={openNewRuleSheet}>
+                <button class="add-chip" type="button" onclick={() => openNewRuleSheet()}>
                   {t.addRuleBtn}
                 </button>
               </div>
@@ -2167,7 +2836,7 @@
                   <button class="rule-row" type="button" onclick={() => openEditRuleSheet(idx)}>
                     <div class="spacer">
                       <strong>{ruleTargetText(rule)}</strong>
-                      <small>{ruleKindTag(rule)}{rule.port && (rule.domain || rule.ip_cidr) ? ` · :${rule.port}` : ''} · {actionExplain(rule.action)}</small>
+                      <small>{ruleKindTag(rule)}{rule.port && (rule.domain || rule.ip_cidr || rule.app) ? ` · :${rule.port}` : ''} · {actionExplain(rule.action)}</small>
                     </div>
                     <span class="rule-chip" data-action={rule.action}>
                       {actionLabel(rule.action)}
@@ -2179,7 +2848,15 @@
 
             <div class="rules-default">
               <span>{t.rulesDefaultOther}</span>
-              <span class="rule-chip" data-action={defaultAction}>{actionLabel(defaultAction)}</span>
+              <button
+                type="button"
+                class="rule-chip rule-chip-btn"
+                data-action={defaultAction}
+                title="MATCH"
+                onclick={() => void cycleDefaultRuleAction()}
+              >
+                {actionLabel(defaultAction)} ↻
+              </button>
             </div>
           </div>
         </section>
@@ -2205,21 +2882,16 @@
               ></button>
             </div>
 
-            <div class="item">
+            <button class="item" type="button" onclick={() => (activeSheet = 'theme')}>
               <div class="spacer">
-                <strong>{t.lightThemeTitle}</strong>
-                <small>{t.lightThemeSub}</small>
+                <strong>{t.themeAppearanceTitle}</strong>
+                <small>{t.themeAppearanceSub}</small>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={themeLight}
-                aria-label={t.lightThemeTitle}
-                class="switch"
-                class:on={themeLight}
-                onclick={toggleTheme}
-              ></button>
-            </div>
+              <span class="tag good theme-tag">
+                <span class="theme-tag-dot" aria-hidden="true"></span>
+                <span>{themeLight ? t.themeLight : t.themeDark} · {accentLabel(themeAccent)}</span>
+              </span>
+            </button>
 
             <div class="item">
               <div class="spacer">
@@ -2417,7 +3089,12 @@
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
           <h2 id="sheetTitle">
-            {#if activeSheet === 'modeChoice'}{t.sheetModeChoice}
+            {#if activeSheet === 'theme'}{t.sheetTheme}
+            {:else if activeSheet === 'connections'}{t.sheetConnections}
+            {:else if activeSheet === 'addons'}{t.sheetAddons}
+            {:else if activeSheet === 'marketplace'}{t.sheetMarketplace}
+            {:else if activeSheet === 'autoTune'}{t.sheetAutoTune}
+            {:else if activeSheet === 'modeChoice'}{t.sheetModeChoice}
             {:else if activeSheet === 'engines'}{t.sheetEngines}
             {:else if activeSheet === 'doctor'}{t.sheetDoctor}
             {:else if activeSheet === 'dns'}{t.sheetDns}
@@ -2467,7 +3144,415 @@
           }}
         >
 
-      {#if activeSheet === 'modeChoice'}
+      {#if activeSheet === 'theme'}
+        <div class="section-head" style="margin-top:0"><b>{t.themeModeSection}</b></div>
+        <div class="m3-conn-group theme-mode-group" role="radiogroup" aria-label={t.themeModeSection}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!themeLight}
+            class="m3-conn-btn"
+            class:active={!themeLight}
+            onclick={() => setThemeMode(false)}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z" />
+            </svg>
+            <span>{t.themeDark}</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={themeLight}
+            class="m3-conn-btn"
+            class:active={themeLight}
+            onclick={() => setThemeMode(true)}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" />
+            </svg>
+            <span>{t.themeLight}</span>
+          </button>
+        </div>
+
+        <div class="section-head"><b>{t.themeAccentSection}</b></div>
+        <div class="theme-accent-grid" role="radiogroup" aria-label={t.themeAccentSection}>
+          {#each accentPalettes as pal (pal.id)}
+            {@const primaryHex = themeLight ? pal.lightPrimary : pal.darkPrimary}
+            {@const surfaceHex = themeLight ? pal.lightSurface : pal.darkSurface}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={themeAccent === pal.id}
+              class="theme-swatch-card"
+              class:active={themeAccent === pal.id}
+              onclick={() => setThemeAccent(pal.id)}
+            >
+              <span
+                class="theme-swatch-ring"
+                style={`--sw-primary:${primaryHex};--sw-surface:${surfaceHex}`}
+                aria-hidden="true"
+              >
+                <span class="theme-swatch-half"></span>
+              </span>
+              <span class="theme-swatch-name">{pal.label}</span>
+            </button>
+          {/each}
+        </div>
+
+        <div class="group" style="margin-top:12px">
+          <div class="item">
+            <div class="spacer">
+              <strong>{t.reducedMotionTitle}</strong>
+              <small>{t.reducedMotionSub}</small>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reducedMotion}
+              aria-label={t.reducedMotionTitle}
+              class="switch"
+              class:on={reducedMotion}
+              onclick={toggleReducedMotion}
+            ></button>
+          </div>
+        </div>
+      {:else if activeSheet === 'connections'}
+        <div class="conn-toolbar">
+          <input
+            type="text"
+            class="conn-search"
+            bind:value={connSearch}
+            placeholder={s.connSearchPlaceholder}
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button
+            type="button"
+            class="log-chip"
+            class:active={!connPaused}
+            onclick={() => {
+              connPaused = !connPaused;
+              if (!connPaused) void loadConnections();
+            }}
+          >
+            {connPaused ? s.connPause : s.connResume}
+          </button>
+          <button type="button" class="log-chip" onclick={() => void clearConnectionsList()}>
+            {s.clear}
+          </button>
+        </div>
+
+        <div class="log-filters" role="group" aria-label="Connections filter">
+          <button type="button" class="log-chip" class:active={connFilter === 'all'} onclick={() => (connFilter = 'all')}>
+            {s.connFilterAll}
+          </button>
+          <button type="button" class="log-chip" class:active={connFilter === 'zapret2'} onclick={() => (connFilter = 'zapret2')}>
+            {t.actionZapret2}
+          </button>
+          <button type="button" class="log-chip" class:active={connFilter === 'direct'} onclick={() => (connFilter = 'direct')}>
+            {t.actionDirect}
+          </button>
+          <button type="button" class="log-chip" class:active={connFilter === 'block'} onclick={() => (connFilter = 'block')}>
+            {t.actionBlock}
+          </button>
+          <button type="button" class="log-chip" class:active={connFilter === 'tcp'} onclick={() => (connFilter = 'tcp')}>
+            TCP
+          </button>
+          <button type="button" class="log-chip" class:active={connFilter === 'udp'} onclick={() => (connFilter = 'udp')}>
+            UDP
+          </button>
+        </div>
+
+        <div class="conn-meta-bar">
+          <span>
+            {s.connCountLabel
+              .replace('{shown}', String(filteredConnections.length))
+              .replace('{total}', String(liveConnectionsTotal))}
+          </span>
+          {#if connLoading}<span>…</span>{/if}
+        </div>
+
+        {#if filteredConnections.length === 0}
+          <p class="sheet-note">
+            {coreState === 'running' ? s.connEmpty : s.connEmptyStopped}
+          </p>
+        {:else}
+          <div class="conn-list">
+            {#each filteredConnections as conn (conn.id)}
+              <div class="conn-row">
+                <div class="spacer">
+                  <div class="conn-head-line">
+                    <strong class="selectable">{conn.host ?? `${conn.dst_ip}:${conn.dst_port}`}</strong>
+                    <span class="conn-proto">{conn.proto.toUpperCase()}</span>
+                  </div>
+                  <small class="selectable">
+                    {conn.process ? `${conn.process} · ` : ''}{conn.dst_ip}:{conn.dst_port} · {conn.packets} pkt · {formatBytes(conn.bytes)}
+                  </small>
+                </div>
+                <div class="conn-row-right">
+                  <span class="rule-chip" data-action={conn.action}>{actionLabel(conn.action)}</span>
+                  <button
+                    type="button"
+                    class="conn-add-btn"
+                    onclick={() => openRuleFromConnection(conn)}
+                  >
+                    {s.connMakeRuleBtn}
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {:else if activeSheet === 'addons'}
+        <p class="sheet-note">{s.addonsNote}</p>
+        <div class="addons-top-bar">
+          <button
+            type="button"
+            class="pill primary m3-btn-ico"
+            style="margin-top:0;flex:1"
+            onclick={() => {
+              activeSheet = 'marketplace';
+              void loadMarketplaceCatalog();
+            }}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16l-1.5 12h-13L4 7Z" />
+              <path d="M9 7V5a3 3 0 0 1 6 0v2" />
+            </svg>
+            <span>{s.addonsMarketplaceBtn}</span>
+          </button>
+          <button
+            type="button"
+            class="pill m3-btn-ico addons-folder-btn"
+            style="margin-top:0"
+            title={addonsDir || '%LOCALAPPDATA%\\NexusCore\\addons'}
+            onclick={() => void openAddonsFolder()}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+            </svg>
+            <span>{s.addonsFolderBtn}</span>
+          </button>
+          <button
+            type="button"
+            class="m3-rerun-btn"
+            aria-label={s.addonsRefreshBtn}
+            title={s.addonsRefreshBtn}
+            onclick={() => void loadInstalledAddons()}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </button>
+        </div>
+
+        {#if addonsWarnings.length > 0}
+          <div class="clash-warns" style="margin-top:8px">
+            {#each addonsWarnings as w, wi (wi)}
+              <div class="clash-warn">{w}</div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="section-head"><b>{s.addonsInstalledSection} ({installedAddons.length})</b></div>
+        {#if installedAddons.length === 0}
+          <p class="sheet-note">{s.addonsEmpty}</p>
+        {:else}
+          <div class="addon-list">
+            {#each installedAddons as addon (addon.id)}
+              {@const errMsg = addonRuntime.getError(addon.id)}
+              <div class="addon-card" class:enabled={addon.enabled}>
+                <div class="addon-card-main">
+                  <div class="addon-card-title">
+                    <strong>{addon.name}</strong>
+                    <span class="addon-cat" data-cat={addon.category}>
+                      {addon.category === 'visual' ? s.addonsCatVisual : s.addonsCatFunctional}
+                    </span>
+                    <span class="addon-ver">v{addon.version}</span>
+                  </div>
+                  <small class="addon-desc">{addon.description}</small>
+                  <small class="addon-meta">
+                    {addon.author || 'Community'} · {addon.file_name}
+                  </small>
+                  {#if errMsg}
+                    <small class="addon-err">{errMsg}</small>
+                  {/if}
+                </div>
+                <div class="addon-card-ctl">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={addon.enabled}
+                    aria-label={addon.name}
+                    class="switch"
+                    class:on={addon.enabled}
+                    disabled={addonsBusy}
+                    onclick={() => void toggleAddonEnabled(addon)}
+                  ></button>
+                  <button
+                    type="button"
+                    class="addon-del-btn"
+                    aria-label={s.delete}
+                    title={s.delete}
+                    disabled={addonsBusy}
+                    onclick={() => void removeInstalledAddon(addon.id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {:else if activeSheet === 'marketplace'}
+        <div class="addons-top-bar" style="margin-bottom:8px">
+          <button
+            type="button"
+            class="pill"
+            style="margin-top:0;flex:1"
+            onclick={() => (activeSheet = 'addons')}
+          >
+            {s.addonsBackBtn}
+          </button>
+          <button
+            type="button"
+            class="pill m3-btn-ico addons-folder-btn"
+            style="margin-top:0"
+            onclick={() => void openAddonsFolder()}
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+            </svg>
+            <span>{s.addonsFolderBtn}</span>
+          </button>
+        </div>
+
+        <p class="sheet-note">{s.addonsMarketNote}</p>
+        <form
+          class="eng-mask-form"
+          style="margin-bottom:10px"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void loadMarketplaceCatalog();
+          }}
+        >
+          <input
+            type="text"
+            class="eng-mask-input"
+            bind:value={marketplaceRepoInput}
+            placeholder="Haruxa/nexus-addons"
+            autocomplete="off"
+            spellcheck="false"
+            disabled={marketplaceLoading}
+          />
+          <button type="submit" class="eng-mask-btn" disabled={marketplaceLoading}>
+            {marketplaceLoading ? s.addonsMarketLoading : s.addonsMarketLoadBtn}
+          </button>
+        </form>
+
+        {#if marketplaceError}
+          <div class="m3-callout warn" style="margin-bottom:10px">
+            <div class="spacer">
+              <small>{marketplaceError}</small>
+            </div>
+          </div>
+        {/if}
+
+        {#if marketplaceItems.length === 0 && !marketplaceLoading}
+          <p class="sheet-note">{s.addonsMarketEmpty}</p>
+        {:else}
+          <div class="addon-list">
+            {#each marketplaceItems as item (item.id)}
+              {@const alreadyInstalled = installedAddons.some((a) => a.id === item.id)}
+              <div class="addon-card">
+                <div class="addon-card-main">
+                  <div class="addon-card-title">
+                    <strong>{item.name}</strong>
+                    <span class="addon-cat" data-cat={item.category}>
+                      {item.category === 'visual' ? s.addonsCatVisual : s.addonsCatFunctional}
+                    </span>
+                    <span class="addon-ver">v{item.version}</span>
+                  </div>
+                  <small class="addon-desc">{item.description}</small>
+                  <small class="addon-meta">{item.author || marketplaceRepoInput}</small>
+                </div>
+                <button
+                  type="button"
+                  class="tag"
+                  class:good={alreadyInstalled}
+                  disabled={addonsBusy}
+                  onclick={() => void installFromMarketplace(item)}
+                >
+                  {alreadyInstalled ? s.addonsMarketInstalledTag : s.addonsMarketInstallBtn}
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {:else if activeSheet === 'autoTune'}
+        <p class="sheet-note">{s.autoTuneNote}</p>
+        <div class="tour-actions" style="margin-bottom:10px">
+          <button
+            type="button"
+            class="pill primary"
+            disabled={autoSelectBusy || !connected}
+            onclick={() => void runAutoSelectStrategy(true)}
+          >
+            {autoSelectBusy ? s.autoTuneTesting : s.autoTuneFindBestBtn}
+          </button>
+          <button
+            type="button"
+            class="pill"
+            disabled={benchmarkBusy || !connected}
+            onclick={() => void runSiteBenchmark()}
+          >
+            {benchmarkBusy ? s.autoTuneTesting : s.autoTunePingBtn}
+          </button>
+        </div>
+
+        {#if autoSelectCandidates.length > 0}
+          <div class="section-head"><b>{s.autoTunePresetsSection}</b></div>
+          <div class="group" style="margin-bottom:10px">
+            {#each autoSelectCandidates as cand (cand.preset_id)}
+              <div class="item">
+                <div class="spacer">
+                  <strong>{nativePresetTitle(cand.preset_id)}</strong>
+                  <small>
+                    {cand.healthy_count}/{cand.total_count} OK{cand.avg_rtt_ms !== null ? ` · ${cand.avg_rtt_ms} ms` : ''}
+                  </small>
+                </div>
+                {#if autoSelectWinner === cand.preset_id}
+                  <span class="tag good">{s.autoTuneWinnerTag}</span>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="section-head"><b>{s.autoTuneSitesSection}</b></div>
+        {#if benchmarkResults.length === 0}
+          <p class="sheet-note">{benchmarkBusy ? s.autoTuneTesting : s.serviceNotCheckedHint}</p>
+        {:else}
+          <div class="group">
+            {#each benchmarkResults as row (row.service_id)}
+              <div class="item">
+                <div class="spacer">
+                  <strong>{row.service_id}</strong>
+                  <small>{row.host}</small>
+                </div>
+                <span class="tag" class:good={row.state === 'healthy'}>
+                  {row.state === 'healthy' && row.rtt_ms !== null
+                    ? `${row.rtt_ms} ms`
+                    : formatServiceState(row.state, lang)}
+                </span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {:else if activeSheet === 'modeChoice'}
         <p class="sheet-note">{s.modeChoiceNote}</p>
         <div class="group">
           <button type="button" class="item" onclick={() => void selectMode('classic')}>
@@ -2613,41 +3698,101 @@
         {/if}
       {:else if activeSheet === 'ruleEditor'}
         <p class="sheet-note">{s.ruleEditorNote}</p>
+
         <div class="log-filters" role="group" aria-label="Rule match type">
-          <button
-            type="button"
-            class="log-chip"
-            class:active={ruleMatchType === 'domain'}
-            onclick={() => (ruleMatchType = 'domain')}
-          >
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'domain'} onclick={() => (ruleMatchType = 'domain')}>
             DOMAIN-SUFFIX
           </button>
-          <button
-            type="button"
-            class="log-chip"
-            class:active={ruleMatchType === 'ip_cidr'}
-            onclick={() => (ruleMatchType = 'ip_cidr')}
-          >
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'domain_exact'} onclick={() => (ruleMatchType = 'domain_exact')}>
+            DOMAIN
+          </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'domain_keyword'} onclick={() => (ruleMatchType = 'domain_keyword')}>
+            DOMAIN-KEYWORD
+          </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'app'} onclick={() => (ruleMatchType = 'app')}>
+            PROCESS-NAME
+          </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'ip_cidr'} onclick={() => (ruleMatchType = 'ip_cidr')}>
             IP-CIDR
           </button>
-          <button
-            type="button"
-            class="log-chip"
-            class:active={ruleMatchType === 'port'}
-            onclick={() => (ruleMatchType = 'port')}
-          >
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'port'} onclick={() => (ruleMatchType = 'port')}>
             DST-PORT
           </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'protocol'} onclick={() => (ruleMatchType = 'protocol')}>
+            NETWORK
+          </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'geosite'} onclick={() => (ruleMatchType = 'geosite')}>
+            GEOSITE
+          </button>
+          <button type="button" class="log-chip" class:active={ruleMatchType === 'geoip'} onclick={() => (ruleMatchType = 'geoip')}>
+            GEOIP
+          </button>
         </div>
+
+        {#if ruleMatchType === 'app' && selectedEngine === 'zapret2'}
+          <div class="m3-callout warn" style="margin-top:8px">
+            <div class="spacer">
+              <small>{s.ruleAppEngineWarn}</small>
+            </div>
+            <button
+              type="button"
+              class="m3-mini-cta"
+              onclick={() => chooseEngine('nexus_engine')}
+            >
+              {s.ruleAppSwitchBtn}
+            </button>
+          </div>
+        {/if}
         {#if ruleMatchType === 'domain'}
           <label class="field">
             {s.ruleDomainLabel}
             <input bind:value={ruleDomain} placeholder="youtube.com" />
           </label>
+        {:else if ruleMatchType === 'domain_exact'}
+          <label class="field">
+            {s.ruleExactLabel}
+            <input bind:value={ruleDomainExact} placeholder="discord.com" />
+          </label>
+        {:else if ruleMatchType === 'domain_keyword'}
+          <label class="field">
+            {s.ruleKeywordLabel}
+            <input bind:value={ruleDomainKeyword} placeholder="roblox" />
+          </label>
+        {:else if ruleMatchType === 'app'}
+          <label class="field">
+            {s.ruleAppLabel}
+            <input bind:value={ruleApp} placeholder="RobloxPlayerBeta.exe" />
+          </label>
         {:else if ruleMatchType === 'ip_cidr'}
           <label class="field">
             {s.ruleIpLabel}
             <input bind:value={ruleIpCidr} placeholder="198.51.100.0/24" />
+          </label>
+        {:else if ruleMatchType === 'protocol'}
+          <label class="field">
+            {s.ruleNetworkLabel}
+            <select bind:value={ruleProtocol}>
+              <option value="udp">UDP</option>
+              <option value="tcp">TCP</option>
+            </select>
+          </label>
+        {:else if ruleMatchType === 'geosite'}
+          <label class="field">
+            {s.ruleGeositeLabel}
+            <select bind:value={ruleGeosite}>
+              {#each GEOSITE_OPTIONS as opt (opt)}
+                <option value={opt}>{opt}</option>
+              {/each}
+            </select>
+          </label>
+        {:else if ruleMatchType === 'geoip'}
+          <label class="field">
+            {s.ruleGeoipLabel}
+            <select bind:value={ruleGeoip}>
+              {#each GEOIP_OPTIONS as opt (opt)}
+                <option value={opt}>{opt}</option>
+              {/each}
+            </select>
           </label>
         {/if}
         <label class="field">
@@ -2789,7 +3934,7 @@
         {#if combinedLogs.length === 0}
           <p class="sheet-note">{s.logEmpty}</p>
         {:else}
-          <div class="log-console">
+          <div class="log-console selectable">
             {#each combinedLogs as entry (entry.key)}
               <div class="log-line" data-level={entry.level}>
                 <div class="log-meta">
@@ -3226,6 +4371,14 @@
         {/if}
       {:else if activeSheet === 'clashImport'}
         <p class="sheet-note">{t.clashNote}</p>
+        <button
+          type="button"
+          class="pill"
+          style="margin-top:0;margin-bottom:10px"
+          onclick={() => void copyCurrentRulesAsYaml()}
+        >
+          {t.clashExportBtn}
+        </button>
 
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <label
@@ -3597,6 +4750,10 @@
           <input bind:value={explainDomain} placeholder="youtube.com" />
         </label>
         <label class="field">
+          {s.explainAppLabel}
+          <input bind:value={explainApp} placeholder="RobloxPlayerBeta.exe" />
+        </label>
+        <label class="field">
           {s.explainPortLabel}
           <input type="number" bind:value={explainPort} min="1" max="65535" />
         </label>
@@ -3620,6 +4777,20 @@
       {:else if activeSheet === 'advanced'}
         <p class="sheet-note">{s.advancedNote}</p>
         <div class="group">
+          <button type="button" class="item" onclick={() => (activeSheet = 'dns')}>
+            <div class="spacer">
+              <strong>{s.advDnsTitle}</strong>
+              <small>{s.advDnsSub}</small>
+            </div>
+            <span class="tag">{dnsLabel(currentDns)}</span>
+          </button>
+          <button type="button" class="item" onclick={() => (activeSheet = 'explain')}>
+            <div class="spacer">
+              <strong>{s.advExplainTitle}</strong>
+              <small>{s.advExplainSub}</small>
+            </div>
+            <svg class="ico chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+          </button>
           <button
             type="button"
             class="item"
@@ -3827,7 +4998,19 @@
           </div>
         {/if}
       {:else if activeSheet === 'gamingGuard'}
-        <p class="sheet-note">{s.gamingNote}</p>
+        <p class="sheet-note">
+          {selectedEngine === 'nexus_engine' ? s.gamingNativeNote : s.gamingNote}
+        </p>
+        {#if selectedEngine === 'nexus_engine'}
+          <button
+            type="button"
+            class="pill primary"
+            style="margin-top:0;margin-bottom:10px"
+            onclick={() => openNewRuleSheet('app')}
+          >
+            {s.gamingOpenRulesBtn}
+          </button>
+        {/if}
         <label class="field">
           {s.gamingCidrLabel}
           <input bind:value={gamingCidr} placeholder="198.51.100.0/24" />
@@ -5713,20 +6896,6 @@
     margin: 4px 0 0;
   }
 
-  .rev-pill {
-    flex: none;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    background: var(--md-sys-color-surface-container);
-    border: 1px solid var(--md-sys-color-outline-variant);
-    color: var(--md-sys-color-on-surface-variant);
-    border-radius: var(--md-sys-shape-corner-full);
-    padding: 4px 10px;
-    font-size: 11px;
-    font-weight: 600;
-    margin-top: 4px;
-  }
-
   /* Primary Tonal Hero Card for Active Strategy */
   .strategy-hero {
     width: 100%;
@@ -7300,6 +8469,419 @@
   }
 
   .doc-sev-tag[data-sev='error'] {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+  }
+
+  /* Theme & Accent Color Picker */
+  .theme-btn {
+    position: relative;
+  }
+
+  .theme-dot {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary);
+    box-shadow: 0 0 0 1.5px var(--md-sys-color-surface-container-high);
+  }
+
+  .theme-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .theme-tag-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary);
+    flex: none;
+  }
+
+  .theme-mode-group .m3-conn-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
+  }
+
+  .theme-accent-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .theme-swatch-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 11px 8px;
+    border-radius: var(--md-sys-shape-corner-lg);
+    background: var(--md-sys-color-surface-container-high);
+    border: 1.5px solid transparent;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .theme-swatch-card:hover {
+    background: var(--md-sys-color-surface-container-highest);
+  }
+
+  .theme-swatch-card.active {
+    border-color: var(--md-sys-color-primary);
+    background: color-mix(in srgb, var(--md-sys-color-primary-container) 34%, var(--md-sys-color-surface-container-high));
+  }
+
+  .theme-swatch-ring {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--sw-primary);
+    position: relative;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  }
+
+  .theme-swatch-half {
+    position: absolute;
+    inset: 50% 0 0 0;
+    background: var(--sw-surface);
+  }
+
+  .theme-swatch-name {
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  /* Live Connections Monitor */
+  .conn-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .conn-search {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 11px;
+    border-radius: var(--md-sys-shape-corner-full);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+    font-size: 12px;
+  }
+
+  .conn-meta-bar {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+    margin: 6px 2px 8px;
+  }
+
+  .conn-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .conn-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: var(--md-sys-shape-corner-md);
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .conn-head-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .conn-head-line strong {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-proto {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .conn-row small {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--md-sys-color-on-surface-variant);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+
+  .conn-row-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    flex: none;
+  }
+
+  .conn-add-btn {
+    padding: 2px 7px;
+    border-radius: var(--md-sys-shape-corner-full);
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .conn-add-btn:hover {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  /* Wide Bento Tile + Clickable MATCH Chip + .nexus Addon System */
+  .bento-wide {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .bento-wide .bento-ico {
+    margin-bottom: 0;
+  }
+
+  .rule-chip-btn {
+    cursor: pointer;
+    transition:
+      transform 180ms var(--md-sys-motion-spatial-fast),
+      filter 140ms var(--md-sys-motion-effects-fast);
+  }
+
+  .rule-chip-btn:hover {
+    filter: brightness(1.12);
+  }
+
+  .addon-top-btn {
+    font-size: 15px;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--md-sys-color-primary-container) 62%, transparent);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  .addon-slot-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .nexus-addon-widget {
+    padding: 11px 13px;
+    border-radius: var(--md-sys-shape-corner-lg);
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .addon-w-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .addon-w-head strong {
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .addon-w-head small {
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .addon-w-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .addon-w-badge {
+    padding: 2px 8px;
+    border-radius: var(--md-sys-shape-corner-full);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .addon-w-badge[data-tone='ok'] {
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-on-success-container);
+  }
+
+  .addon-w-badge[data-tone='accent'] {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  .addon-w-badge[data-tone='warn'] {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+  }
+
+  .addon-w-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .addon-w-btn {
+    padding: 5px 10px;
+    border-radius: var(--md-sys-shape-corner-full);
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .addon-w-btn:hover {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  .addons-top-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .addons-folder-btn {
+    width: auto;
+    padding: 0 14px;
+    flex: none;
+  }
+
+  .addon-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .addon-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--md-sys-shape-corner-lg);
+    background: var(--md-sys-color-surface-container-high);
+    border: 1px solid transparent;
+  }
+
+  .addon-card.enabled {
+    border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+  }
+
+  .addon-card-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .addon-card-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .addon-card-title strong {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .addon-cat {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .addon-cat[data-cat='visual'] {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  .addon-ver {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .addon-desc {
+    font-size: 11.5px;
+    color: var(--md-sys-color-on-surface-variant);
+    line-height: 1.35;
+  }
+
+  .addon-meta {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--md-sys-color-outline);
+  }
+
+  .addon-err {
+    font-size: 10.5px;
+    color: var(--md-sys-color-error);
+  }
+
+  .addon-card-ctl {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    flex: none;
+  }
+
+  .addon-del-btn {
+    padding: 2px 7px;
+    border-radius: var(--md-sys-shape-corner-sm);
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant);
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 7%, transparent);
+  }
+
+  .addon-del-btn:hover {
     background: var(--md-sys-color-error-container);
     color: var(--md-sys-color-on-error-container);
   }

@@ -122,10 +122,61 @@ export interface RuleEntryDto {
   id: string;
   action: RuleAction;
   domain?: string | null;
+  domain_exact?: string | null;
+  domain_keyword?: string | null;
   ip_cidr?: string | null;
   port?: number | null;
   protocol?: string | null;
   app?: string | null;
+  geosite?: string | null;
+  geoip?: string | null;
+}
+
+export interface ActiveConnectionDto {
+  id: string;
+  proto: string;
+  src_port: number;
+  dst_ip: string;
+  dst_port: number;
+  host: string | null;
+  process: string | null;
+  action: RuleAction;
+  matched_rule_id: string | null;
+  desynced: boolean;
+  packets: number;
+  bytes: number;
+  age_ms: number;
+  idle_ms: number;
+}
+
+export interface ConnectionsResponseDto {
+  connections: ActiveConnectionDto[];
+  total_flows: number;
+  engine_running: boolean;
+}
+
+export interface BenchmarkSiteDto {
+  service_id: string;
+  host: string;
+  state: ServiceHealthState;
+  rtt_ms: number | null;
+  evidence: string;
+}
+
+export interface AutoSelectCandidateDto {
+  preset_id: string;
+  name: string;
+  healthy_count: number;
+  total_count: number;
+  avg_rtt_ms: number | null;
+}
+
+export interface AutoSelectResponseDto {
+  selected_preset: string;
+  previous_preset: string;
+  changed: boolean;
+  candidates: AutoSelectCandidateDto[];
+  engine: NativeEngineStatusDto;
 }
 
 export interface NexusConfigDto {
@@ -529,6 +580,24 @@ export class NexusApiClient {
     return this.request<NativeEngineStatusDto>('GET', '/v1/engine/status');
   }
 
+  getEngineConnections(): Promise<ConnectionsResponseDto> {
+    return this.request<ConnectionsResponseDto>('GET', '/v1/engine/connections');
+  }
+
+  clearEngineConnections(): Promise<{ cleared: boolean }> {
+    return this.request<{ cleared: boolean }>('DELETE', '/v1/engine/connections');
+  }
+
+  autoSelectStrategy(forceAll = false): Promise<AutoSelectResponseDto> {
+    return this.request<AutoSelectResponseDto>('POST', '/v1/engine/auto-select', {
+      force_all: forceAll,
+    });
+  }
+
+  runHealthBenchmark(): Promise<{ results: BenchmarkSiteDto[] }> {
+    return this.request<{ results: BenchmarkSiteDto[] }>('POST', '/v1/health/benchmark');
+  }
+
   setEngineStrategy(preset?: string, fakeSni?: string): Promise<NativeEngineStatusDto> {
     const body: Record<string, string> = {};
     if (preset) body.preset = preset;
@@ -690,6 +759,7 @@ export class NexusApiClient {
     domain?: string;
     port?: number;
     protocol?: string;
+    app?: string;
   }): Promise<RuleExplanationDto> {
     return this.request<RuleExplanationDto>('POST', '/v1/rules/explain', flow);
   }
