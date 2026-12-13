@@ -59,4 +59,5 @@ jobs:
           files: |
             release-assets/Nexus-windows-x64.zip
             release-assets/SHA256SUMS.txt
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

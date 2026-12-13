@@ -51,6 +51,8 @@ pub struct InstalledCoreMeta {
 struct GitHubRelease {
     tag_name: String,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
     assets: Vec<GitHubAsset>,
 }
 
@@ -223,17 +225,51 @@ pub fn download_and_verify_core(
         .send()
         .map_err(|err| format!("Не удалось подключиться к GitHub ({}): {err}", cfg.repo))?;
 
-    if !release_resp.status().is_success() {
+    let release: GitHubRelease = if release_resp.status().as_u16() == 404 && cfg.tag == "latest" {
+        // GitHub `/releases/latest` omits pre-releases (e.g. `v0.1.0-beta.1`); fall back to the
+        // newest published non-draft release when no stable release exists yet.
+        let list_url = format!(
+            "https://api.github.com/repos/{}/releases?per_page=5",
+            cfg.repo
+        );
+        if !is_allowed_github_url(&list_url) {
+            return Err("URL списка релизов не проходит проверку allowlist GitHub".to_owned());
+        }
+        let list_resp = client
+            .get(&list_url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .map_err(|err| format!("Не удалось получить список релизов ({}): {err}", cfg.repo))?;
+        if !list_resp.status().is_success() {
+            return Err(format!(
+                "GitHub вернул HTTP {} для {} (проверьте наличие опубликованного Release)",
+                list_resp.status().as_u16(),
+                cfg.repo
+            ));
+        }
+        let releases: Vec<GitHubRelease> = list_resp
+            .json()
+            .map_err(|err| format!("Ошибка чтения списка релизов GitHub: {err}"))?;
+        releases
+            .into_iter()
+            .find(|r| !r.draft && !r.assets.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "В репозитории {} пока нет опубликованных релизов с файлами",
+                    cfg.repo
+                )
+            })?
+    } else if !release_resp.status().is_success() {
         return Err(format!(
             "GitHub вернул HTTP {} для {} (проверьте имя репозитория и наличие опубликованного Release)",
             release_resp.status().as_u16(),
             cfg.repo
         ));
-    }
-
-    let release: GitHubRelease = release_resp
-        .json()
-        .map_err(|err| format!("Ошибка чтения JSON релиза GitHub: {err}"))?;
+    } else {
+        release_resp
+            .json()
+            .map_err(|err| format!("Ошибка чтения JSON релиза GitHub: {err}"))?
+    };
 
     let bin_asset = release
         .assets
